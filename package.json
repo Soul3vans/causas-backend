@@ -4,6 +4,7 @@
   "description": "Sistema de Gestión de Causas Concursales",
   "main": "server.js",
   "scripts": {
+    "postinstall": "npx puppeteer browsers install chrome",
     "start": "node server.js",
     "server": "nodemon -e \"gql,js\" server.js",
     "client": "cd ../client && yarn serve",
