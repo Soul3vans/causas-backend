@@ -1,6 +1,6 @@
 const mongoose = require('mongoose')
 const md5 = require('md5')
-const bcrypt = require('bcrypt')
+const bcrypt = require('bcryptjs')
 
 const UserShema = new mongoose.Schema({
   email: { type: String, trim: true, unique: true },

@@ -1,6 +1,6 @@
 /* @ts-nocheck */
 const { AuthenticationError } = require('apollo-server-express')
-const bcrypt = require('bcrypt')
+const bcrypt = require('bcryptjs')
 const jwt = require('jsonwebtoken')
 const mongoose = require('mongoose')
 const puppeteer = require('puppeteer-extra')
@@ -10,7 +10,7 @@ const { updateCaseIfNeeded, sendUpdateNotification } = require('./utils/case-upd
 const { enqueueCaseUpdate, getPendingCount, MAX_QUEUE_SIZE } = require('./utils/queues/scraping-queue')
 const { config } = require('./config/mail')
 const { abstractSendMail } = require('./utils/mail')
-const { GraphQLUpload } = require('graphql-upload')
+const { GraphQLUpload } = require('@apollographql/graphql-upload-8-fork')
 const scraperModeConfig = require('./utils/scraper-mode-config')
 
 // Importar desde scrapper.js
