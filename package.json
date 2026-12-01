@@ -4,7 +4,6 @@
   "description": "Sistema de Gestión de Causas Concursales",
   "main": "server.js",
   "scripts": {
-    "postinstall": "npx puppeteer browsers install chrome chrome-headless-shell",
     "start": "node server.js",
     "server": "nodemon -e \"gql,js\" server.js",
     "client": "cd ../client && yarn serve",
@@ -42,7 +41,7 @@
     "node-cron": "^4.6.0",
     "nodemailer": "^10.6.1",
     "proxy-chain": "^2.5.9",
-    "puppeteer": "^25.18.1",
+    "puppeteer": "15.5.0",
     "puppeteer-extra": "^3.3.6",
     "puppeteer-extra-plugin-stealth": "^2.11.2",
     "random-useragent": "^0.5.0",
