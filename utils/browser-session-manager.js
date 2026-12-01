@@ -111,7 +111,7 @@ class BrowserSessionManager extends EventEmitter {
 
   async _launchBrowser() {
     const envs = require('./plugins/env.plugin').envs
-    const isHeadless = process.env.NODE_ENV === 'production' || envs.BROWSER_HEADLESS === true ? 'new' : false
+    const isHeadless = process.env.NODE_ENV === 'production' || envs.BROWSER_HEADLESS === true ? 'shell' : false
     const launchOptions = buildLaunchOptions({ headless: isHeadless })
     return puppeteerExtra.launch(launchOptions)
   }
