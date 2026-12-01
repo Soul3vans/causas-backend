@@ -89,7 +89,7 @@ const CHROME_ARGS = [
   '--disable-setuid-sandbox',
   '--disable-dev-shm-usage',
   '--disable-blink-features=AutomationControlled',
-  '--disable-features=BlockInsecurePrivateNetworkRequests',
+  '--disable-features=BlockInsecurePrivateNetworkRequests,IsolateOrigins,site-per-process,Translate',
   '--disable-sync',
   '--disable-default-apps',
   '--disable-extensions',
@@ -111,7 +111,17 @@ const CHROME_ARGS = [
   '--ignore-certificate-errors',
   '--mute-audio',
   '--no-default-browser-check',
-  '--no-first-run'
+  '--no-first-run',
+  '--disable-gpu',
+  '--disable-software-rasterizer',
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--metrics-recording-only',
+  '--no-zygote',
+  '--renderer-process-limit=2',
+  '--disk-cache-size=1',
+  '--media-cache-size=1',
+  '--js-flags=--max-old-space-size=192'
 ]
 
 const DEFAULT_PROFILE_DIR = () =>
