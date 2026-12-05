@@ -17,7 +17,7 @@ async function processDocuments(documents, updater, config = {}) {
                 await updater(cause, filename); // Notificar el fallo al updater
                 return;
             }
-            storage.writeDocumentByCause(response.buffer, cause, filename);
+            await storage.writeDocumentByCause(response.buffer, cause, filename);
             console.log(`Documento guradado satisfactoriamente: ${filename}`);
         }
         catch (error) {
