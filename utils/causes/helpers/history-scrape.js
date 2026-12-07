@@ -22,14 +22,17 @@ class HistoryScrape {
   }
 
   /**
-     * ✅ MODIFICADO: Ahora recibe options para controlar la descarga de documentos
-     * @param {Object} options - Opciones de ejecución
-     * @param {boolean} options.skipDocumentDownload - Si true, salta la descarga de documentos (solo extrae enlaces)
-     */
+    * ✅ MODIFICADO: Ahora recibe options para controlar la descarga de documentos
+    *   y para omitir por completo la apertura de carpetas (document-sync).
+    * @param {Object} options - Opciones de ejecución
+    * @param {boolean} options.skipDocumentDownload - Si true, salta la descarga de documentos (solo extrae enlaces)
+    * @param {boolean} options.skipAnnexes - Si true, NO abre carpetas ni lanza el worker legado.
+    *   Devuelve [] como annexDocs (el historial de movimientos ya quedó extraído).
+    */
   async start (options = {}) {
-    const { skipDocumentDownload = true } = options // ✅ Por defecto true (solo enlaces)
+    const { skipDocumentDownload = true, skipAnnexes = false } = options //  ✅ Por defecto true (solo enlaces)
 
-    console.log(`📜 Extrayendo movimientos... (skipDocumentDownload: ${skipDocumentDownload})`)
+    console.log(`📜 Extrayendo movimientos... (skipDocumentDownload: ${skipDocumentDownload}, skipAnnexes: ${skipAnnexes})`)
 
     const movements = await this.page.evaluate(() => {
       const container = document.querySelector('div#loadHistCuadernoCiv')
@@ -86,6 +89,13 @@ class HistoryScrape {
         script: item.folder,
         guid: item.guid
       })))
+    // ✅ document-sync activo: NO abrimos carpetas ni lanzamos el worker legado.
+    // El historial de movimientos ya está en this.histories; los anexos los resuelve
+    // el parser del modal desde document-sync (ver unified-query.runDocumentSync).
+    if (skipAnnexes) {
+      console.log(`⏭️ skipAnnexes=true: se omiten ${this.folders.length} carpeta(s) (gestionadas por document-sync)`)
+      return []
+    }
 
     if (this.folders.length === 0) {
       console.log('📭 No contiene carpetas', this.cause)

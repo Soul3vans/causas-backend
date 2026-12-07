@@ -8,6 +8,7 @@ const history_scrape_1 = require('../helpers/history-scrape')
 const parse_string_1 = require('../parse-string')
 const document_all_helper_1 = require('../helpers/document-all.helper')
 const date_calc_1 = require('../helpers/date-calc')
+const { createPageSource } = require('../../documents/page-source')
 
 class UnifiedQuery {
   constructor (scrape, storage) {
@@ -31,9 +32,10 @@ class UnifiedQuery {
   }
 
   async factory (filters, options = {}) {
-    const { autoCloseModal = true, maxResults = 1 } = options
+    const { autoCloseModal = true, maxResults = 1, documentSync = null } = options
 
     this.rit = filters.rol
+    this.tribunalId = filters.tribune
     console.log('✅ UnifiedQuery: Usando navegador ya inicializado')
     await this.timeout(1000 + Math.floor(Math.random() * 2000))
     await this.goUnifiedQuery()
@@ -49,7 +51,7 @@ class UnifiedQuery {
     }
 
     // Procesar SOLO la primera causa (maxResults = 1)
-    await this.collectDetails({ autoCloseModal, maxResults })
+    await this.collectDetails({ autoCloseModal, maxResults, documentSync })
   }
 
   async goUnifiedQuery (otherPage) {
@@ -470,7 +472,7 @@ class UnifiedQuery {
      * @param {number} options.maxResults - Máximo de resultados a procesar (default 1)
      */
   async collectDetails (options = {}) {
-    const { autoCloseModal = true, maxResults = 1 } = options
+    const { autoCloseModal = true, maxResults = 1, documentSync = null } = options
 
     try {
       if (this.anchors.length === 0) {
@@ -495,7 +497,7 @@ class UnifiedQuery {
       console.log('🔄 Extrayendo movimientos, litigantes y enlaces en paralelo...')
 
       const [movementsHistory, litigants, documentLinks] = await Promise.all([
-        this.extractMovementsHistory(causeDetails.rol),
+        this.extractMovementsHistory(causeDetails.rol, { skipLegacyAnnexes: Boolean(documentSync) }),
         this.extractLitigants(),
         this.extractDocumentLinks()
       ])
@@ -523,6 +525,11 @@ class UnifiedQuery {
       this.litigants.push(...litigants)
 
       console.log(`✅ Resumen - Movimientos: ${movements.length}, Litigantes: ${litigants.length}, Enlaces: ${documentLinks.length}`)
+
+      if (documentSync) {
+        const summary = await this.runDocumentSync(documentSync)
+        this.civils[this.civils.length - 1].documentSync = summary
+      }
 
       if (autoCloseModal) {
         await this.closeCurrentModal()
@@ -693,16 +700,48 @@ class UnifiedQuery {
     }
   }
 
-  async extractMovementsHistory (cause) {
+  async extractMovementsHistory (cause, { skipLegacyAnnexes = false } = {}) {
     try {
       await this.scrape.waitForSelector('div#loadHistCuadernoCiv', 500)
       const historyScrape = new history_scrape_1.HistoryScrape(this.page, cause, 'one')
-      const annexDocs = await historyScrape.start({ skipDocumentDownload: true })
+      const annexDocs = await historyScrape.start({ skipDocumentDownload: true, skipAnnexes: skipLegacyAnnexes})
       this.annex.push(...annexDocs)
       return historyScrape.getmovementsHistories()
     } catch (error) {
       console.error('Error extrayendo el historial de movimientos:', error)
       throw error
+    }
+  }
+
+  /**
+   * Sincroniza documentos con el modal abierto (los tokens duran ~1 h).
+   * NUNCA rompe la actualización de la causa: cualquier error vuelve como resumen.
+   */
+  async runDocumentSync ({ sync, prune }) {
+    try {
+      const r = await sync({
+        tribunalId: this.tribunalId,
+        rol: this.rit,
+        source: createPageSource(this.page),
+        prune
+      })
+      const summary = {
+        action: r.action,
+        historyChanged: r.historyChanged ?? null,
+        complete: r.complete ?? null,
+        downloaded: r.downloaded?.length ?? 0,
+        failed: r.failed?.length ?? 0,
+        window: r.window ?? null,
+        pruned: r.pruned ? r.pruned.deleted.length : null,
+        pruneDryRun: r.pruned ? r.pruned.dryRun : null,
+        warnings: r.warnings?.length ?? 0
+      }
+      console.log(`📁 document-sync ${this.rit}: ${JSON.stringify(summary)}`)
+      if (r.warnings?.length) console.warn('📁 document-sync advertencias:', r.warnings)
+      return summary
+    } catch (error) {
+      console.error('❌ document-sync:', error.message)
+      return { action: 'error', error: error.message }
     }
   }
 

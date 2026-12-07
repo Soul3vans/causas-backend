@@ -15,6 +15,33 @@ const { ScrapService } = require('./plugins/puppeteer.plugin');
 const { UnifiedQuery } = require('./causes/unified-query/unified-query');
 const logger = require('./logger');
 
+// document-sync: apagado por defecto. DOCUMENT_SYNC=on lo activa;
+// DOCUMENT_PRUNE=off|dry-run|on (por defecto dry-run).
+// DOCUMENTS_DIR: raíz en disco del manifest y los PDF (por defecto ./documents).
+//
+// ⚠️  DOCUMENT_STORAGE (gridfs) NO está cableado en esta versión:
+//     document-sync/downloader/manifest/pruner trabajan contra `root` (fs) y no
+//     consumen un storage abstracto. Los módulos document-storage-*.js existen
+//     pero quedan inertes hasta que se refactorice el pipeline.
+let documentSyncInstance = null
+function getDocumentSyncOption () {
+  if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null
+  // Una mala configuración (módulo faltante, dir no escribible…) NUNCA debe romper la actualización de la causa.
+  try {
+    const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE) ? process.env.DOCUMENT_PRUNE : 'dry-run'
+    if (!documentSyncInstance) {
+      const { createDocumentSync } = require('./documents/document-sync')
+      documentSyncInstance = createDocumentSync({
+        root: process.env.DOCUMENTS_DIR || undefined
+      })
+    }
+    return { sync: documentSyncInstance.sync, prune }
+  } catch (error) {
+    console.error(`❌ document-sync desactivado en esta ejecución: ${error.message}`)
+    return null
+  }
+}
+
 /**
  * Error específico: la causa no existe / no fue encontrada en el sitio del Poder Judicial.
  * Esto NO es una falla del sistema, es un resultado válido de búsqueda.
@@ -191,7 +218,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1 });
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption() });
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
