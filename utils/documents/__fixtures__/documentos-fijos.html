@@ -1,0 +1,46 @@
+<table class="table table-responsive table-titulos">
+							<tbody>
+								<tr>
+									<td>
+										<strong>Texto Demanda:</strong>
+										<form name="form" action="ADIR_871/civil/documentos/docu.php" method="get" target="txtD">
+											<input type="hidden" name="valorEncTxtDmda" value="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczpcL1wvb2ZpY2luYWp1ZGljaWFsdmlydHVhbC5wanVkLmNsIiwiYXVkIjoiaHR0cHM6XC9cL29maWNpbmFqdWRpY2lhbHZpcnR1YWwucGp1ZC5jbCIsImlhdCI6MTc5NTU1MDMyNCwiZXhwIjoxNzk1NTUzOTI0LCJkYXRhIjoiTVFLS3ViaUU2XC93b3V6TEllOWRGXC9FQVB0WU1HaG13K2FGcllDeGR4MHZMdEdZMGpTYm0rXC9iNWErbStZc0FZSEJyM0ZDWUJJM21ORFRTSDRORmtpcXZvZFVveFN3Y2V2XC9La3VndWQ0R1c4PSJ9.YAOc6oGSd4CjskYGjSfalAx-V64NN9BJU4W3EfUfaog">
+											<a href="#" onclick="$(this).closest(&quot;form&quot;).submit();" title="Archivo Texto Demanda" role="img">
+												<i title="Texto Demanda" class="fa fa-file-pdf-o fa-lg" aria-hidden="true" style="color:#ab5659; cursor:pointer;"></i><span class="sr-only">Texto Demanda</span>
+											</a>
+										</form>
+									</td>
+									<td>
+										<strong>Anexos de la causa:</strong>
+										<br>
+										<a data-toggle="modal" href="#modalAnexoCausaCivil" title="Ver Anexos de la causa" role="img" onclick="anexoCausaCivil('eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczpcL1wvb2ZpY2luYWp1ZGljaWFsdmlydHVhbC5wanVkLmNsIiwiYXVkIjoiaHR0cHM6XC9cL29maWNpbmFqdWRpY2lhbHZpcnR1YWwucGp1ZC5jbCIsImlhdCI6MTc5NTU1MDMyNCwiZXhwIjoxNzk1NTUzOTI0LCJkYXRhIjoielNnV3RuSmJsR2lvekhmOEF2RGsraktoTGIwU3NheUV1YVNVY09aMUZya1pDc0lkc2FDa1NQZUZJbUpEY2p4MyJ9.ISGL4sYV4ms85oZILmFBm2JuLuS8GU8KRJ0eUkY9F-I');"><i class="fa fa-folder-open fa-lg" aria-hidden="true" style="cursor:pointer; color:#D7B926"></i></a>
+									</td>
+									
+									  
+									  <!-- Bloque boton Certificado -->
+									<td>
+										<strong>Certificado de Envío:</strong>
+										<form name="certCivil" action="ADIR_871/civil/documentos/docCertificadoDemanda.php" method="get" target="cert">
+											<input type="hidden" name="dtaCert" value="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczpcL1wvb2ZpY2luYWp1ZGljaWFsdmlydHVhbC5wanVkLmNsIiwiYXVkIjoiaHR0cHM6XC9cL29maWNpbmFqdWRpY2lhbHZpcnR1YWwucGp1ZC5jbCIsImlhdCI6MTc5NTU1MDMyNSwiZXhwIjoxNzk1NTUzOTI1LCJkYXRhIjoiYzlPZUIxa2NmTHpEaGN6TnRsY0NxK0lSbjdaNHlSQ1R5OStzQXVwSHVYYz0ifQ.6He71rtdURjCLS62wSg1LHjzbNZN5YV2-XzB2PfauU4">
+											<a href="#" onclick="$(this).closest(&quot;form&quot;).submit();" title="Descargar Certificado" role="img">
+												<i title="Descargar Certificado" class="fa fa-file-pdf-o fa-lg" aria-hidden="true" style="color:#ab5659; cursor:pointer;"></i><span class="sr-only">Descargar Certificado</span>
+											</a>
+											
+										</form>
+									</td>
+								<!-- Fin Bloque boton Certificado -->
+
+									<td id="boton">
+								<!-- Bloque boton ebook -->
+										<strong>Ebook:</strong>
+										<form name="form" action="ADIR_871/civil/documentos/newebookcivil.php" method="get" target="_blank">
+											<input type="hidden" name="dtaEbook" value="eyJ0eXAiOiJKV1QiLCJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJodHRwczpcL1wvb2ZpY2luYWp1ZGljaWFsdmlydHVhbC5wanVkLmNsIiwiYXVkIjoiaHR0cHM6XC9cL29maWNpbmFqdWRpY2lhbHZpcnR1YWwucGp1ZC5jbCIsImlhdCI6MTc5NTU1MDMyNSwiZXhwIjoxNzk1NTUzOTI1LCJkYXRhIjoielNnV3RuSmJsR2lvekhmOEF2RGsrckI1SnFMeXhyYW4xTnRkNzR5cXhDdk94am4ybXk3eWFBTFlrV1llVDJJYyJ9.YmDSPSDzGGygIOUuYSMnOYL2iNjoxD23JZ8DFpdPAvY">
+											<a href="#" onclick="$(this).closest(&quot;form&quot;).submit();" title="Descargar Ebook" role="img">
+											<i title="Descargar Ebook" class="fa fa-file-pdf-o fa-lg" aria-hidden="true" style="color:#ab5659; cursor:pointer;"></i><span class="sr-only">Descargar Ebook</span>
+											</a>
+										</form>
+									</td>
+								<!-- Fin Bloque boton ebook -->
+								</tr>
+							</tbody>
+						</table>
