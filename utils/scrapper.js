@@ -32,7 +32,25 @@ function getDocumentSyncOption () {
     if (!documentSyncInstance) {
       const { createDocumentSync } = require('./documents/document-sync')
       documentSyncInstance = createDocumentSync({
-        root: process.env.DOCUMENTS_DIR || undefined
+        root: process.env.DOCUMENTS_DIR || undefined,
+        downloaderOptions: {
+          fetchImpl: async (url, options = {}) => {
+            const page = scrape.getPage()
+            const cookies = await page.cookies(url)
+            const cookieHeader = cookies
+              .map(({ name, value }) => `${name}=${value}`)
+              .join('; ')
+
+            return globalThis.fetch(url, {
+              ...options,
+              headers: {
+                ...options.headers,
+                Cookie: cookieHeader,
+                Referer: 'https://oficinajudicialvirtual.pjud.cl/'
+              }
+            })
+          }
+        }
       })
     }
     return { sync: documentSyncInstance.sync, prune }
@@ -218,7 +236,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption() });
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption(scarapeInstance) });
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
