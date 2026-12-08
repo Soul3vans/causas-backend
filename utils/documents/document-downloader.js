@@ -15,11 +15,10 @@
  */
 
 const crypto = require('node:crypto')
-const fs = require('node:fs/promises')
-const path = require('node:path')
 const { ALLOWED_ACTION, TOKEN } = require('./historial-parser')
-const { createPathGuard } = require('./safe-paths')
-const { recordDone, recordFailure, dropEntries, saveManifest } = require('./document-manifest')
+const { isSafeRelPath, PathSecurityError } = require('./safe-paths')
+const { recordDone, recordFailure, dropEntries } = require('./document-manifest')
+const { createLocalStorage } = require('./document-storage-local')
 
 // ─────────────── AJUSTABLES ───────────────
 /** Tamaño máximo por archivo. 200 MB por ahora; revisar/ajustar aquí si hace falta. */
@@ -126,17 +125,17 @@ async function fetchWithGuards (fetchImpl, url, { timeoutMs, signal }) {
 }
 
 /**
- * Descarga un item a `target`. Devuelve { sha256, bytes }.
- * Lanza DownloadError; no deja archivos .part ni destino parcial.
+ * Descarga un item. `openWriter` entrega el destino (disco o GridFS) y
+ * garantiza publicación atómica: el archivo solo aparece al hacer commit().
+ * Devuelve { sha256, bytes }. Lanza DownloadError y no deja nada a medias.
  */
-async function downloadOne (item, target, options) {
+async function downloadOne (item, openWriter, options) {
   const { fetchImpl, baseUrl, maxBytes, timeoutMs } = options
   const url = buildDocumentUrl(baseUrl, item)
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
-  const part = `${target}.part`
-  let handle = null
+  let writer = null
 
   try {
     const response = await fetchWithGuards(fetchImpl, url, { timeoutMs, signal: controller.signal })
@@ -148,9 +147,7 @@ async function downloadOne (item, target, options) {
     }
     if (!response.body) throw new DownloadError('NOT_PDF', 'respuesta sin cuerpo')
 
-    await fs.mkdir(path.dirname(target), { recursive: true })
-    await fs.rm(part, { force: true }) // resto de una ejecución interrumpida
-    handle = await fs.open(part, 'wx')
+    writer = await openWriter()
 
     const hash = crypto.createHash('sha256')
     const contentType = response.headers.get('content-type')
@@ -168,7 +165,7 @@ async function downloadOne (item, target, options) {
           if (verdict === 'bad') throw new DownloadError('NOT_PDF', describeHead(head, contentType))
         }
         hash.update(chunk)
-        await handle.write(chunk)
+        await writer.write(chunk)
       }
     } catch (error) {
       if (error instanceof DownloadError) throw error
@@ -180,13 +177,12 @@ async function downloadOne (item, target, options) {
       throw new DownloadError('NOT_PDF', describeHead(head, contentType))
     }
 
-    await handle.close()
-    handle = null
-    await fs.rename(part, target)
+    const done = writer
+    writer = null
+    await done.commit()
     return { sha256: hash.digest('hex'), bytes }
   } catch (error) {
-    if (handle) await handle.close().catch(() => {})
-    await fs.rm(part, { force: true }).catch(() => {})
+    if (writer) await writer.abort().catch(() => {})
     throw error
   } finally {
     clearTimeout(timer)
@@ -199,6 +195,7 @@ async function downloadOne (item, target, options) {
  */
 function createDocumentDownloader ({
   root,
+  storage = createLocalStorage({ root }),
   fetchImpl = globalThis.fetch,
   baseUrl = BASE_URL,
   maxBytes = MAX_FILE_BYTES,
@@ -209,26 +206,22 @@ function createDocumentDownloader ({
   retryDelayMs = RETRY_DELAY_MS,
   logger = console
 } = {}) {
-  const guard = createPathGuard(root)
-
   /**
    * @param {{tribunalId: string|number, rol: string, items: Array, manifest: object}} args
    *   items: salida de planSync().toDownload (con action/field/token)
    * @returns {Promise<{done: string[], failed: Array<{key, code}>, complete: boolean}>}
    */
   async function downloadAll ({ tribunalId, rol, items, manifest }) {
-    const dir = guard.caseDir(tribunalId, rol)
-    // Si la carpeta de la causa (o un ancestro) es un enlace simbólico, ni los
-    // PDF ni el manifest deben escribirse a través de él: se aborta todo.
-    await guard.assertNoSymlink(dir)
-    const manifestPath = path.join(dir, 'manifest.json')
+    const identity = { tribunalId: String(tribunalId), rol: String(rol) }
+    // Si la ubicación de la causa es inválida (p. ej. enlace simbólico), se aborta todo.
+    await storage.prepareCase(identity)
     const done = []
     const failed = []
 
     // Guardados del manifest en serie (dos carriles comparten el mismo objeto).
     let saveChain = Promise.resolve()
     const persist = () => {
-      saveChain = saveChain.then(() => saveManifest(manifestPath, manifest)).catch(
+      saveChain = saveChain.then(() => storage.saveManifest(identity, manifest)).catch(
         (e) => logger.warn(`⚠️ no se pudo guardar manifest de ${rol}: ${e.message}`))
       return saveChain
     }
@@ -238,12 +231,11 @@ function createDocumentDownloader ({
       while (next < items.length) {
         const item = items[next++]
         try {
-          const target = guard.resolveInCase(dir, item.relPath)
-          await guard.assertNoSymlink(target)
+          if (!isSafeRelPath(item.relPath)) throw new PathSecurityError('ruta relativa inválida')
           let result
           for (let attempt = 0; ; attempt++) {
             try {
-              result = await downloadOne(item, target, { fetchImpl, baseUrl, maxBytes, timeoutMs })
+              result = await downloadOne(item, () => storage.openWriter(identity, item.relPath), { fetchImpl, baseUrl, maxBytes, timeoutMs })
               break
             } catch (error) {
               if (attempt >= retries || !isRetryable(error)) throw error
@@ -258,7 +250,9 @@ function createDocumentDownloader ({
             : error.name === 'PathSecurityError' ? 'PATH' : 'IO'
           recordFailure(manifest, item, `${code}: ${error.message}`)
           failed.push({ key: item.key, code })
-          logger.warn(`⚠️ ${rol} ${item.key}: ${code}`)
+          // detalle seguro (content-type, inicio del cuerpo, HTTP xxx); sin tokens
+          const detail = error instanceof DownloadError ? ` — ${String(error.message).replace(/eyJ[A-Za-z0-9._-]{10,}/g, '[token]').slice(0, 160)}` : ''
+          logger.warn(`⚠️ ${rol} ${item.key}: ${code}${detail}`)
         }
         await persist()
         if (pauseMs > 0 && next < items.length) await new Promise(r => setTimeout(r, pauseMs))
@@ -278,14 +272,14 @@ function createDocumentDownloader ({
    * @returns {Promise<string[]>} claves descartadas
    */
   async function reconcile ({ tribunalId, rol, manifest }) {
-    const dir = guard.caseDir(tribunalId, rol)
-    await guard.assertNoSymlink(dir)
+    const identity = { tribunalId: String(tribunalId), rol: String(rol) }
+    await storage.prepareCase(identity)
     const stale = []
     for (const [key, entry] of Object.entries(manifest.entries)) {
       if (entry.status !== 'DONE') continue
       try {
-        const stat = await fs.stat(guard.resolveInCase(dir, entry.relPath))
-        if (!stat.isFile() || stat.size !== entry.bytes) stale.push(key)
+        const found = await storage.stat(identity, entry.relPath)
+        if (!found || found.bytes !== entry.bytes) stale.push(key)
       } catch {
         stale.push(key)
       }

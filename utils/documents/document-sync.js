@@ -73,7 +73,10 @@ function createDocumentSync ({ root, downloader, pruner, logger = console, downl
     if (stale.some(isAnexoCausaKey) || Object.entries(manifest.entries).some(([k, e]) => isAnexoCausaKey(k) && e.status !== 'DONE')) {
       manifest.meta.anexosCausaListed = false // hay que volver a listar para obtener tokens nuevos
     }
-    const needsAnexosCausa = manifest.meta.anexosCausaListed !== true
+    // Los anexos de la causa cambian con el tiempo: re-listar siempre que haya
+    // cambios reales. El flag `anexosCausaListed` solo evita el re-listado en
+    // la rama `no-changes`, donde ya sabemos que nada cambió.
+    const needsAnexosCausa = manifest.meta.anexosCausaListed !== true || historyChanged || hasPending || stale.length > 0
 
     if (!historyChanged && !hasPending && !needsAnexosCausa && stale.length === 0) {
       // Sin cambios no se abre ninguna carpeta ni se descarga. La poda solo mira

@@ -5,7 +5,7 @@ compodoc/
 node_modules/
 .env
 variables.env
-documents/
+/documents/
 scripts/
 logs/
 test-result-auth-error.js
