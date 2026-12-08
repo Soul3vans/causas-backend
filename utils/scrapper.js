@@ -24,7 +24,7 @@ const logger = require('./logger');
 //     consumen un storage abstracto. Los módulos document-storage-*.js existen
 //     pero quedan inertes hasta que se refactorice el pipeline.
 let documentSyncInstance = null
-function getDocumentSyncOption () {
+function getDocumentSyncOption (scrape) {
   if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null
   // Una mala configuración (módulo faltante, dir no escribible…) NUNCA debe romper la actualización de la causa.
   try {
@@ -236,7 +236,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption(scarapeInstance) });
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption(scrape) });
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
