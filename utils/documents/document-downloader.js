@@ -24,11 +24,11 @@ const { createLocalStorage } = require('./document-storage-local')
 /** Tamaño máximo por archivo. 200 MB por ahora; revisar/ajustar aquí si hace falta. */
 const MAX_FILE_BYTES = 200 * 1024 * 1024
 /** Descargas simultáneas por causa. 2 por ahora; subir o bajar aquí para probar. */
-const DOWNLOAD_CONCURRENCY = 2
+const DOWNLOAD_CONCURRENCY = 1
 /** Tiempo máximo TOTAL por archivo (el ebook puede tardar). */
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000
 /** Pausa tras cada descarga dentro de cada "carril" (cortesía con el portal). */
-const PAUSE_BETWEEN_MS = 500
+const PAUSE_BETWEEN_MS = 1000
 /** Reintentos con la MISMA URL (el token sirve hasta su vencimiento, ~1 h) solo ante fallos transitorios. */
 const DOWNLOAD_RETRIES = 2
 /** Espera base entre reintentos (se multiplica por el nº de intento). */
