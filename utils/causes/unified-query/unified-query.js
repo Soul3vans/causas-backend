@@ -414,6 +414,23 @@ class UnifiedQuery {
         if (rolInput && yearInput) {
           rolInput.value = role
           yearInput.value = yearValue
+	  rolInput.dispatchEvent(new Event('input', { bubbles: true }))
+          rolInput.dispatchEvent(new Event('change', { bubbles: true }))
+          yearInput.dispatchEvent(new Event('input', { bubbles: true }))
+          yearInput.dispatchEvent(new Event('change', { bubbles: true }))
+
+          // Retirar resultados de la búsqueda anterior antes de enviar la nueva.
+          document.querySelector('tbody#verDetalle')?.replaceChildren()
+          document.querySelectorAll('.alert-danger, .alert-warning').forEach((el) => {
+            if (el.textContent.includes('No se han encontrado resultados')) el.remove()
+          })
+          document.querySelectorAll('body *').forEach((el) => {
+            if (
+              el.children.length === 0 &&
+              el.textContent.includes('No se han encontrado resultados')
+            ) el.remove()
+          })
+
           console.log(`📝 Rol: ${role}, Año: ${yearValue}`)
           if (searchBtn) {
             console.log('🔍 Haciendo clic en botón de búsqueda')
@@ -425,7 +442,7 @@ class UnifiedQuery {
       console.log('✅ Filtro aplicado correctamente, esperando resultados...')
 
       // Esperar a que la tabla de resultados aparezca o mensaje de error
-      await this.page.waitForSelector('tbody#verDetalle, .alert-danger, .alert-warning', { timeout: 30000 })
+     //  await this.page.waitForSelector('tbody#verDetalle, .alert-danger, .alert-warning', { timeout: 30000 })
     } catch (error) {
       console.error('Error aplicando filtros:', error)
       throw error
@@ -433,10 +450,23 @@ class UnifiedQuery {
   }
 
   async extractAnchors () {
-    await this.page.waitForFunction(() => document.querySelector('tbody#verDetalle') !== null ||
-            document.body.innerText.includes('No se han encontrado resultados'),
-    { timeout: 45000 }
-    )
+   //  await this.page.waitForFunction(() => document.querySelector('tbody#verDetalle') !== null ||
+    //        document.body.innerText.includes('No se han encontrado resultados'),
+    //{ timeout: 45000 }
+    //)
+
+    // Esperar el estado final de la búsqueda, no solo que exista el tbody:
+    // puede estar presente desde antes de que termine la petición AJAX.
+    await this.page.waitForFunction(() => {
+      const hasResults = document.querySelector(
+        'tbody#verDetalle a[href="#modalDetalleCivil"]'
+      )
+      const hasEmptyMessage = document.body.innerText.includes(
+        'No se han encontrado resultados'
+      )
+      return Boolean(hasResults) || hasEmptyMessage
+    }, { timeout: 45000 })
+
     await this.timeout(500 + Math.floor(Math.random() * 500))
 
     const text = 'No se han encontrado resultados'
@@ -460,7 +490,8 @@ class UnifiedQuery {
     })
 
     const formattedAnchors = anchorsOnPage.map((script) => ({ script }))
-    this.anchors.push(...formattedAnchors)
+    // this.anchors.push(...formattedAnchors)
+    this.anchors = formattedAnchors
     console.log(`📋 Encontrados ${formattedAnchors.length} resultados para la búsqueda`)
   }
 
