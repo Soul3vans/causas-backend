@@ -120,7 +120,7 @@ function getDocumentSyncOption (scrape) {
     }
     return { sync: documentSyncInstance.sync, prune }
   } catch (error) {
-    console.error(`❌ document-sync desactivado en esta ejecución: ${error.message}`)
+    console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
     return null
   }
 }

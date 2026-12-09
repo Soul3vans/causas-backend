@@ -146,7 +146,7 @@ async function fetchWithGuards (fetchImpl, url, { timeoutMs, signal }) {
  * Devuelve { sha256, bytes }. Lanza DownloadError y no deja nada a medias.
  */
 async function downloadOne (item, openWriter, options) {
-  const { fetchImpl, page, baseUrl, maxBytes, timeoutMs } = options
+  const { fetchImpl, baseUrl, maxBytes, timeoutMs } = options
   const url = buildDocumentUrl(baseUrl, item)
 
   const controller = new AbortController()
@@ -211,7 +211,6 @@ async function downloadOne (item, openWriter, options) {
  */
 function createDocumentDownloader ({
   root,
-  page: scrape.getPage(),
   storage = createLocalStorage({ root }),
   fetchImpl = globalThis.fetch,
   baseUrl = BASE_URL,
