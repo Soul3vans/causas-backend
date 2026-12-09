@@ -24,6 +24,7 @@ const logger = require('./logger');
 //     consumen un storage abstracto. Los módulos document-storage-*.js existen
 //     pero quedan inertes hasta que se refactorice el pipeline.
 let documentSyncInstance = null
+let documentTransportProbeDone = false
 function getDocumentSyncOption (scrape) {
   if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null
   // Una mala configuración (módulo faltante, dir no escribible…) NUNCA debe romper la actualización de la causa.
@@ -41,14 +42,78 @@ function getDocumentSyncOption (scrape) {
               .map(({ name, value }) => `${name}=${value}`)
               .join('; ')
 
-            return globalThis.fetch(url, {
+            /**return globalThis.fetch(url, {
               ...options,
               headers: {
                 ...options.headers,
                 Cookie: cookieHeader,
                 Referer: 'https://oficinajudicialvirtual.pjud.cl/'
               }
-            })
+            })**/
+	  try {
+             return await globalThis.fetch(url, {
+               ...options,
+                headers: {
+                  ...options.headers,
+                  Cookie: cookieHeader,
+                  Referer: 'https://oficinajudicialvirtual.pjud.cl/'
+                }
+              })
+            } catch (error) {
+              const errorCode = error.cause?.code || error.code || error.name
+
+              // Solo una prueba por proceso para no volver a solicitar cada PDF fallido.
+              // No registrar url: su query string contiene el token del documento.
+              if (errorCode === 'ECONNRESET' && !documentTransportProbeDone) {
+                documentTransportProbeDone = true
+                const safeUrl = new URL(url)
+
+                console.warn('🔬 Node fetch falló; probando el mismo documento desde Puppeteer', {
+                  host: safeUrl.host,
+                  path: safeUrl.pathname,
+                  code: errorCode,
+                  cause: error.cause?.message || error.message
+                })
+
+                try {
+                  const browserResult = await page.evaluate(async (documentUrl) => {
+                    try {
+                      const response = await fetch(documentUrl, {
+                        credentials: 'include',
+                        headers: { Range: 'bytes=0-4' }
+                      })
+                      const reader = response.body?.getReader()
+                      const first = reader ? await reader.read() : null
+                      if (reader) await reader.cancel().catch(() => {})
+
+                      return {
+                        ok: true,
+                        status: response.status,
+                        contentType: response.headers.get('content-type'),
+                        bytes: first?.value
+                          ? Array.from(first.value.slice(0, 5))
+                          : []
+                      }
+                    } catch (probeError) {
+                      return {
+                        ok: false,
+                        name: probeError.name,
+                        message: probeError.message
+                      }
+                    }
+                  }, url)
+
+                  console.warn('🔬 Resultado de prueba Puppeteer:', browserResult)
+                } catch (probeError) {
+                  console.warn('🔬 No se pudo ejecutar la prueba Puppeteer:', {
+                    name: probeError.name,
+                    message: probeError.message
+                  })
+                }
+              }
+
+              throw error
+            }
           }
         }
       })
