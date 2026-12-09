@@ -457,7 +457,8 @@ class UnifiedQuery {
 
     // Esperar el estado final de la búsqueda, no solo que exista el tbody:
     // puede estar presente desde antes de que termine la petición AJAX.
-    await this.page.waitForFunction(() => {
+  /** 
+ await this.page.waitForFunction(() => {
       const hasResults = document.querySelector(
         'tbody#verDetalle a[href="#modalDetalleCivil"]'
       )
@@ -466,6 +467,50 @@ class UnifiedQuery {
       )
       return Boolean(hasResults) || hasEmptyMessage
     }, { timeout: 45000 })
+  **/
+   try {
+      await this.page.waitForFunction(() => {
+        const hasResults = document.querySelector(
+          'tbody#verDetalle a[href="#modalDetalleCivil"]'
+        )
+        const hasEmptyMessage = document.body?.innerText
+          .includes('No se han encontrado resultados')
+
+        return Boolean(hasResults || hasEmptyMessage)
+      }, { timeout: 45000 })
+    } catch (error) {
+      const diagnostic = await this.page.evaluate(() => ({
+        url: location.href,
+        title: document.title,
+        filters: {
+          competencia: document.querySelector('#competencia')?.value ?? null,
+          corte: document.querySelector('#conCorte')?.value ?? null,
+          tribunal: document.querySelector('#conTribunal')?.value ?? null,
+          tipo: document.querySelector('#conTipoCausa')?.value ?? null,
+          rol: document.querySelector('#conRolCausa')?.value ?? null,
+          anio: document.querySelector('#conEraCausa')?.value ?? null
+        },
+        resultTableExists: Boolean(document.querySelector('tbody#verDetalle')),
+        resultRows: Array.from(
+          document.querySelectorAll('tbody#verDetalle tr')
+        ).map(row => ({
+          text: row.innerText.trim(),
+          html: row.outerHTML.slice(0, 2000)
+        })).slice(0, 10),
+        alerts: Array.from(
+          document.querySelectorAll('.alert, .alert-danger, .alert-warning')
+        ).map(el => el.innerText.trim()).slice(0, 10),
+        bodyText: (document.body?.innerText || '').slice(-4000)
+      }))
+
+      console.error(
+        '🔎 Diagnóstico de búsqueda sin estado final:',
+        JSON.stringify(diagnostic)
+      )
+      throw new Error(
+        `La búsqueda no mostró resultados ni mensaje final en 45s: ${error.message}`
+      )
+    }
 
     await this.timeout(500 + Math.floor(Math.random() * 500))
 
