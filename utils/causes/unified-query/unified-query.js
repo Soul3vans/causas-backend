@@ -443,6 +443,7 @@ class UnifiedQuery {
       console.log('✅ Filtro aplicado correctamente, esperando resultados...')
 
       // Esperar a que la tabla de resultados aparezca o mensaje de error
+      await this.timeout(60000)
      //  await this.page.waitForSelector('tbody#verDetalle, .alert-danger, .alert-warning', { timeout: 30000 })
     } catch (error) {
       console.error('Error aplicando filtros:', error)
