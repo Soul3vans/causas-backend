@@ -29,10 +29,6 @@ const clean = (text) => (text || '').replace(/\s+/g, ' ').trim()
  * @returns {{docs: Array<{name,action,field,token}>, anexosCausaToken: string|null, warnings: string[]}}
  */
 function parseFijos (html) {
-  console.log('parseFijos: length:', html.length,
-    'tiene valorEncTxtDmda:', html.includes('valorEncTxtDmda'),
-    'tiene dtaCert:', html.includes('dtaCert'),
-    'tiene dtaEbook:', html.includes('dtaEbook'))
   const warnings = []
   const docs = []
   let anexosCausaToken = null
@@ -41,25 +37,25 @@ function parseFijos (html) {
   }
 
   const $ = cheerio.load(html)
-
-  $('form').each((i, form) => {
-    const action = clean($(form).attr('action'))
-    const input = $(form).find('input').first()
-    const field = clean(input.attr('name'))
+  
+  // Iterar solo los formularios que nos interesan, no todos los del modal.
+  // KNOWN mapea: action (sin path) → { name, field }
+  for (const [actionKey, known] of Object.entries(KNOWN)) {
+    const form = $(`form[action*="${actionKey}"]`).first()
+    if (!form.length) {
+      // No es un error: la causa puede legítimamente no tener ese fijo.
+      continue
+    }
+    const input = form.find(`input[name="${known.field}"]`)
     const token = clean(input.attr('value'))
-    const known = ALLOWED_ACTION.test(action) ? KNOWN[action.split('/').pop()] : undefined
-
-    if (!known || known.field !== field || !TOKEN.test(token)) {
-      warnings.push(`formulario fijo ${i} rechazado (action/campo/token no reconocido)`)
-      return
+    if (!TOKEN.test(token)) {
+      warnings.push(`formulario ${known.name}: token inválido o ausente`)
+      continue
     }
-    if (docs.some(d => d.name === known.name)) {
-      warnings.push(`formulario fijo duplicado: ${known.name}`)
-      return
-    }
-    docs.push({ name: known.name, action, field, token })
-  })
+    docs.push({ name: known.name, action: clean(form.attr('action')), field: known.field, token })
+  }
 
+  // Extraer el token de "Anexos de la Causa" del onclick
   $('a[onclick]').each((_, a) => {
     const match = ANEXO_CAUSA_ONCLICK.exec(clean($(a).attr('onclick')))
     if (match) anexosCausaToken = match[1]
