@@ -211,7 +211,7 @@ function createDocumentDownloader ({
    *   items: salida de planSync().toDownload (con action/field/token)
    * @returns {Promise<{done: string[], failed: Array<{key, code}>, complete: boolean}>}
    */
-  async function downloadAll ({ tribunalId, rol, items, manifest }) {
+  async function downloadAll ({ tribunalId, rol, items, manifest, fetchImpl: fetchOverride }) {
     const identity = { tribunalId: String(tribunalId), rol: String(rol) }
     // Si la ubicación de la causa es inválida (p. ej. enlace simbólico), se aborta todo.
     await storage.prepareCase(identity)
@@ -235,7 +235,7 @@ function createDocumentDownloader ({
           let result
           for (let attempt = 0; ; attempt++) {
             try {
-              result = await downloadOne(item, () => storage.openWriter(identity, item.relPath), { fetchImpl, baseUrl, maxBytes, timeoutMs })
+              result = await downloadOne(item, () => storage.openWriter(identity, item.relPath), { fetchImpl: fetchOverride || fetchImpl, baseUrl, maxBytes, timeoutMs })
               break
             } catch (error) {
               if (attempt >= retries || !isRetryable(error)) throw error
