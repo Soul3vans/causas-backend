@@ -24,13 +24,13 @@ const { createLocalStorage } = require('./document-storage-local')
 /** Tamaño máximo por archivo. 200 MB por ahora; revisar/ajustar aquí si hace falta. */
 const MAX_FILE_BYTES = 200 * 1024 * 1024
 /** Descargas simultáneas por causa. 2 por ahora; subir o bajar aquí para probar. */
-const DOWNLOAD_CONCURRENCY = 1
+const DOWNLOAD_CONCURRENCY = 2
 /** Tiempo máximo TOTAL por archivo (el ebook puede tardar). */
 const REQUEST_TIMEOUT_MS = 5 * 60 * 1000
 /** Pausa tras cada descarga dentro de cada "carril" (cortesía con el portal). */
-const PAUSE_BETWEEN_MS = 1000
+const PAUSE_BETWEEN_MS = 500
 /** Reintentos con la MISMA URL (el token sirve hasta su vencimiento, ~1 h) solo ante fallos transitorios. */
-const DOWNLOAD_RETRIES = 1
+const DOWNLOAD_RETRIES = 2
 /** Espera base entre reintentos (se multiplica por el nº de intento). */
 const RETRY_DELAY_MS = 3000
 // ──────────────────────────────────────────
@@ -105,28 +105,12 @@ async function fetchWithGuards (fetchImpl, url, { timeoutMs, signal }) {
   let current = url
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     let response
-    const startedAt = Date.now()
     try {
       response = await fetchImpl(current.toString(), { method: 'GET', redirect: 'manual', signal })
     } catch (error) {
-      // No registrar la URL completa: query string incluye el token del documento.
-      console.warn('🔬 Falló petición de descarga desde Node', {
-        host: current.host,
-        path: current.pathname,
-        elapsedMs: Date.now() - startedAt,
-        code: error.cause?.code || error.code || error.name,
-        cause: error.cause?.message || error.message
-      })
       if (signal.aborted) throw new DownloadError('TIMEOUT', `sin completar en ${timeoutMs}ms`)
       throw new DownloadError('NETWORK', error.cause?.code || error.name || 'error de red')
     }
-    console.info('🔬 Respuesta de descarga desde Node', {
-      host: current.host,
-      path: current.pathname,
-      elapsedMs: Date.now() - startedAt,
-      status: response.status,
-      contentType: response.headers.get('content-type')
-    })
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
       let next

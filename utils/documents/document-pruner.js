@@ -22,7 +22,7 @@ const path = require('node:path')
 const { createPathGuard, isSafeRelPath } = require('./safe-paths')
 const { dropEntries, saveManifest } = require('./document-manifest')
 
-function createDocumentPruner ({ root, logger = console } = {}) {
+function createDocumentPruner ({ root, storage, logger = console } = {}) {
   const guard = createPathGuard(root)
 
   /**
@@ -54,12 +54,14 @@ function createDocumentPruner ({ root, logger = console } = {}) {
       await guard.assertNoSymlink(target)
 
       let exists = true
-      try { await fs.lstat(target) } catch (error) {
+
+     try { await fs.lstat(target) } catch (error) {
         if (error.code === 'ENOENT') exists = false
         else throw error
       }
 
       if (!exists) {
+        console.log('[PRUNER] ENOENT en:', target)
         result.missing.push(key)
         removedKeys.push(key) // el archivo ya no está: la entrada sobra
         continue

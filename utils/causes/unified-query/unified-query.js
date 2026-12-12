@@ -9,6 +9,7 @@ const parse_string_1 = require('../parse-string')
 const document_all_helper_1 = require('../helpers/document-all.helper')
 const date_calc_1 = require('../helpers/date-calc')
 const { createPageSource } = require('../../documents/page-source')
+const { createPageFetch } = require('../../documents/page-fetch')
 
 class UnifiedQuery {
   constructor (scrape, storage) {
@@ -795,11 +796,13 @@ class UnifiedQuery {
    */
   async runDocumentSync ({ sync, prune }) {
     try {
+      const useBrowserFetch = process.env.DOCUMENT_TRANSPORT !== 'node'
       const r = await sync({
         tribunalId: this.tribunalId,
         rol: this.rit,
         source: createPageSource(this.page),
-        prune
+        prune,
+        fetchImpl: useBrowserFetch ? createPageFetch(this.page) : undefined
       })
       const summary = {
         action: r.action,

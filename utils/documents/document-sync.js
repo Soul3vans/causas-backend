@@ -21,34 +21,30 @@
  *   source.getAnexosSolicitudHtml(token) → HTML del modal "Anexo Solicitud"
  */
 
-const path = require('node:path')
 const { parseHistorial, computeHistoryFingerprint } = require('./historial-parser')
 const { computeWindow, isWithinWindow } = require('./window-calculator')
 const { parseFijos, toDownloadItems } = require('./fijos-parser')
 const { parseAnexoModal, toSolicitudItems, toCausaItems } = require('./anexo-modal-parser')
 const M = require('./document-manifest')
-const { createPathGuard } = require('./safe-paths')
+const { createLocalStorage } = require('./document-storage-local')
 const { createDocumentDownloader } = require('./document-downloader')
 const { createDocumentPruner } = require('./document-pruner')
 
 const isAnexoCausaKey = (key) => key.startsWith('fijo:anexo-causa:')
 
-function createDocumentSync ({ root, downloader, pruner, logger = console, downloaderOptions = {} } = {}) {
-  const guard = createPathGuard(root)
-  const dl = downloader || createDocumentDownloader({ root, logger, ...downloaderOptions })
-  const pr = pruner || createDocumentPruner({ root, logger })
+function createDocumentSync ({ root, storage = createLocalStorage({ root }), downloader, pruner, logger = console, downloaderOptions = {} } = {}) {
+  const dl = downloader || createDocumentDownloader({ storage, logger, ...downloaderOptions })
+  const pr = pruner || createDocumentPruner({ root, storage, logger })
 
   /**
    * @returns {Promise<object>} resumen; action ∈ 'no-changes' | 'synced' | 'aborted'
    */
-  async function sync ({ tribunalId, rol, source, prune = 'off', now }) {
+  async function sync ({ tribunalId, rol, source, prune = 'off', now, fetchImpl }) {
     const ident = { tribunalId: String(tribunalId), rol: String(rol) }
-    const dir = guard.caseDir(ident.tribunalId, ident.rol)
-    await guard.assertNoSymlink(dir)
-    const manifestPath = path.join(dir, 'manifest.json')
+    await storage.prepareCase(ident)
     const warnings = []
 
-    const { manifest, recovered } = await M.loadManifest(manifestPath, ident)
+    const { manifest, recovered } = await storage.loadManifest(ident)
     if (recovered) warnings.push('manifest corrupto: se apartó y se parte de cero')
     manifest.meta = manifest.meta || {}
     const stale = await dl.reconcile({ ...ident, manifest })
@@ -62,6 +58,12 @@ function createDocumentSync ({ root, downloader, pruner, logger = console, downl
     }
     const fijos = parseFijos(await source.getFijosHtml())
     warnings.push(...fijos.warnings)
+    // Una tabla de fijos ausente o ilegible no debe pasar por "completa" (ni habilitar la poda).
+    let listingErrors = 0
+    if (fijos.docs.length === 0) {
+      listingErrors++
+      warnings.push('no se encontraron los documentos fijos (demanda, certificado, ebook)')
+    }
 
     const fingerprint = computeHistoryFingerprint(rows)
     const window = computeWindow(rows.map(r => r.fecTramite), { now })
@@ -73,10 +75,7 @@ function createDocumentSync ({ root, downloader, pruner, logger = console, downl
     if (stale.some(isAnexoCausaKey) || Object.entries(manifest.entries).some(([k, e]) => isAnexoCausaKey(k) && e.status !== 'DONE')) {
       manifest.meta.anexosCausaListed = false // hay que volver a listar para obtener tokens nuevos
     }
-    // Los anexos de la causa cambian con el tiempo: re-listar siempre que haya
-    // cambios reales. El flag `anexosCausaListed` solo evita el re-listado en
-    // la rama `no-changes`, donde ya sabemos que nada cambió.
-    const needsAnexosCausa = manifest.meta.anexosCausaListed !== true || historyChanged || hasPending || stale.length > 0
+    const needsAnexosCausa = manifest.meta.anexosCausaListed !== true
 
     if (!historyChanged && !hasPending && !needsAnexosCausa && stale.length === 0) {
       // Sin cambios no se abre ninguna carpeta ni se descarga. La poda solo mira
@@ -91,7 +90,6 @@ function createDocumentSync ({ root, downloader, pruner, logger = console, downl
 
     // ---- lista de documentos deseados ----
     const desired = [...toDownloadItems(fijos.docs, { historyFingerprint: fingerprint })]
-    let listingErrors = 0
     let listedAnexosCausa = false
 
     if (needsAnexosCausa && fijos.anexosCausaToken) {
@@ -139,9 +137,9 @@ function createDocumentSync ({ root, downloader, pruner, logger = console, downl
 
     // ---- descarga ----
     const plan = M.planSync(manifest, desired, window)
-    const downloaded = await dl.downloadAll({ ...ident, items: plan.toDownload, manifest })
+    const downloaded = await dl.downloadAll({ ...ident, items: plan.toDownload, manifest, fetchImpl })
     if (listedAnexosCausa) manifest.meta.anexosCausaListed = true
-    await M.saveManifest(manifestPath, manifest)
+    await storage.saveManifest(ident, manifest)
 
     // ---- poda (al final, y solo con todo completo) ----
     let pruned = null
