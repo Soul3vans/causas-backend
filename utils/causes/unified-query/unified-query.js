@@ -563,6 +563,31 @@ class UnifiedQuery {
       console.log(`📋 Procesando causa única: ${this.rit || 'desconocida'}`)
 
       await this.scrape.execute(anchor.script)
+      // justo después de: await this.scrape.execute(anchor.script)
+      const seen = []
+      const onResp = (r) => seen.push(`${r.request().method()} ${r.status()} ${r.url().split('?')[0]}`)
+      this.page.on('response', onResp)
+      try {
+        await this.page.waitForSelector('#modalDetalleCivil', { timeout: 20000 }) // sin visible:true
+        await this.scrape.waitForSelector('#modalDetalleCivil', 500, true)
+      } catch (e) {
+        const state = await this.page.evaluate(() => {
+        const m = document.querySelector('#modalDetalleCivil')
+          const tokens = ['rit', 'nombre', 'fecha', 'jur'].map(k => (document.getElementById('g-recaptcha-response-' + k)?.value || '').length)
+          return {
+            modalExists: !!m,
+            modalClass: m?.className || null,
+            modalDisplay: m ? getComputedStyle(m).display : null,
+            openModals: document.querySelectorAll('.modal.in, .modal.show').length,
+            tokenLengths: tokens,
+            alerts: [...document.querySelectorAll('.alert, .modal-body')].slice(0, 3).map(a => a.innerText.slice(0, 160))
+          }
+        }).catch(() => null)
+        console.log('🔎 Detalle sin modal:', JSON.stringify(state), '📡 Red:', seen.slice(-10))
+        throw e
+      } finally {
+        this.page.off('response', onResp)
+      }
       await this.scrape.waitForSelector('#modalDetalleCivil', 500, true)
 
       const { book, ...causeDetails } = await this.extractCauseDetails()
