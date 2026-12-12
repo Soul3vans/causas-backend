@@ -29,6 +29,10 @@ const clean = (text) => (text || '').replace(/\s+/g, ' ').trim()
  * @returns {{docs: Array<{name,action,field,token}>, anexosCausaToken: string|null, warnings: string[]}}
  */
 function parseFijos (html) {
+  console.log('parseFijos: length:', html.length,
+    'tiene valorEncTxtDmda:', html.includes('valorEncTxtDmda'),
+    'tiene dtaCert:', html.includes('dtaCert'),
+    'tiene dtaEbook:', html.includes('dtaEbook'))
   const warnings = []
   const docs = []
   let anexosCausaToken = null

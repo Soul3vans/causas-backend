@@ -21,7 +21,7 @@ const TOKEN = /^[A-Za-z0-9._-]{10,4096}$/
 
 const SELECTORS = Object.freeze({
   historial: 'div#loadHistCuadernoCiv table',
-  fijos: '#modalDetalleCivil table.table-titulos',
+  fijos: '#modalDetalleCivil',
   fijosFallback: 'table.table-titulos',
   causa: Object.freeze({ modal: '#modalAnexoCausaCivil', openFn: 'anexoCausaCivil' }),
   solicitud: Object.freeze({ modal: '#modalAnexoSolicitudCivil', openFn: 'anexoSolicitudCivil' })
