@@ -443,8 +443,7 @@ class UnifiedQuery {
       console.log('✅ Filtro aplicado correctamente, esperando resultados...')
 
       // Esperar a que la tabla de resultados aparezca o mensaje de error
-      await this.timeout(60000)
-     //  await this.page.waitForSelector('tbody#verDetalle, .alert-danger, .alert-warning', { timeout: 30000 })
+     // await this.page.waitForSelector('tbody#verDetalle, .alert-danger, .alert-warning', { timeout: 30000 })
     } catch (error) {
       console.error('Error aplicando filtros:', error)
       throw error
@@ -460,7 +459,7 @@ class UnifiedQuery {
     // Esperar el estado final de la búsqueda, no solo que exista el tbody:
     // puede estar presente desde antes de que termine la petición AJAX.
   /** 
- await this.page.waitForFunction(() => {
+   await this.page.waitForFunction(() => {
       const hasResults = document.querySelector(
         'tbody#verDetalle a[href="#modalDetalleCivil"]'
       )
@@ -565,8 +564,17 @@ class UnifiedQuery {
       await this.scrape.execute(anchor.script)
       // justo después de: await this.scrape.execute(anchor.script)
       const seen = []
-      const onResp = (r) => seen.push(`${r.request().method()} ${r.status()} ${r.url().split('?')[0]}`)
+      const onResp = (r) => {
+        const u = r.url()
+        if (!u.includes('google.com/recaptcha') && !u.includes('gstatic')) {
+          seen.push(`${r.request().method()} ${r.status()} ${u.split('?')[0]}`)
+        }
+      }
+      const onErr = (e) => errs.push(e.message)
       this.page.on('response', onResp)
+      this.page.on('pageerror', onErr)
+      console.log('🖱️ onclick a ejecutar:', anchor.script.slice(0, 120))
+
       try {
         await this.page.waitForSelector('#modalDetalleCivil', { timeout: 20000 }) // sin visible:true
         await this.scrape.waitForSelector('#modalDetalleCivil', 500, true)
