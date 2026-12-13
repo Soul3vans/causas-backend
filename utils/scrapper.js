@@ -139,8 +139,8 @@ function getDocumentSyncOption () {
   } catch (error) {
     console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
     return null
-  }
-}*/
+  }*/
+}
 
 /**
  * Error específico: la causa no existe / no fue encontrada en el sitio del Poder Judicial.
@@ -318,7 +318,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption()});
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption() });
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
