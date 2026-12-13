@@ -23,13 +23,29 @@ const logger = require('./logger');
 //     document-sync/downloader/manifest/pruner trabajan contra `root` (fs) y no
 //     consumen un storage abstracto. Los módulos document-storage-*.js existen
 //     pero quedan inertes hasta que se refactorice el pipeline.
-/**
+
 let documentSyncInstance = null
 let documentTransportProbeDone = false
-function getDocumentSyncOption (scrape) {
+function getDocumentSyncOption () {
+  console.log('🔍 getDocumentSyncOption: DOCUMENT_SYNC =', process.env.DOCUMENT_SYNC, 'DOCUMENT_STORAGE =', process.env.DOCUMENT_STORAGE)
   if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null
   // Una mala configuración (módulo faltante, dir no escribible…) NUNCA debe romper la actualización de la causa.
   try {
+     const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE) ? process.env.DOCUMENT_PRUNE : 'dry-run'
+     if (!documentSyncInstance) {
+       const { createDocumentSync } = require('./documents/document-sync')
+       const { buildDocumentStorage } = require('./documents/storage-factory')
+       const storage = buildDocumentStorage({ logger })   // lanza si gridfs no está listo
+       documentSyncInstance = createDocumentSync({ storage })
+       console.log(`📁 document-sync activo · almacenamiento: ${storage.kind} · poda: ${prune}`)
+     }
+     return { sync: documentSyncInstance.sync, prune }
+   } catch (error) {
+     console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
+     return null
+   }
+
+ /**  try {
     const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE) ? process.env.DOCUMENT_PRUNE : 'dry-run'
     if (!documentSyncInstance) {
       const { createDocumentSync } = require('./documents/document-sync')
@@ -51,7 +67,7 @@ function getDocumentSyncOption (scrape) {
                 Referer: 'https://oficinajudicialvirtual.pjud.cl/'
               }
             })**/
-	 /* try {
+/*	  try {
              return await globalThis.fetch(url, {
                ...options,
                 headers: {
@@ -124,8 +140,8 @@ function getDocumentSyncOption (scrape) {
     console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
     return null
   }
-}
-*/
+}*/
+
 /**
  * Error específico: la causa no existe / no fue encontrada en el sitio del Poder Judicial.
  * Esto NO es una falla del sistema, es un resultado válido de búsqueda.
@@ -302,7 +318,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1 });
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption()});
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
