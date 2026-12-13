@@ -143,7 +143,7 @@ function createPageFetch (page) {
       throw new Error(head.error || 'aborted')
     }
 
-    console.log('[PAGE-FETCH]', url, '→ status:', head.status, 'content-type:', head.headers['content-type'], 'location:', head.headers['location'] || '-')
+    //console.log('[PAGE-FETCH]', url, '→ status:', head.status, 'content-type:', head.headers['content-type'], 'location:', head.headers['location'] || '-')
 
     async function * body () {
       try {

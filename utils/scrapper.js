@@ -23,6 +23,7 @@ const logger = require('./logger');
 //     document-sync/downloader/manifest/pruner trabajan contra `root` (fs) y no
 //     consumen un storage abstracto. Los módulos document-storage-*.js existen
 //     pero quedan inertes hasta que se refactorice el pipeline.
+/**
 let documentSyncInstance = null
 let documentTransportProbeDone = false
 function getDocumentSyncOption (scrape) {
@@ -50,7 +51,7 @@ function getDocumentSyncOption (scrape) {
                 Referer: 'https://oficinajudicialvirtual.pjud.cl/'
               }
             })**/
-	  try {
+	 /* try {
              return await globalThis.fetch(url, {
                ...options,
                 headers: {
@@ -124,7 +125,7 @@ function getDocumentSyncOption (scrape) {
     return null
   }
 }
-
+*/
 /**
  * Error específico: la causa no existe / no fue encontrada en el sitio del Poder Judicial.
  * Esto NO es una falla del sistema, es un resultado válido de búsqueda.
@@ -301,7 +302,7 @@ async function scrapRawData({ typeSearch, rol, tribune, competencia, corteId }, 
     console.log('🔍 Ejecutando búsqueda...');
     
     // Ejecutar el query unificado (todo el flujo de scraping)
-    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1, documentSync: getDocumentSyncOption(scrape) });
+    await unifiedQuery.factory(filters, { autoCloseModal: true, maxResults: 1 });
     
     // Obtener el resultado
     const result = unifiedQuery.getccivil();
