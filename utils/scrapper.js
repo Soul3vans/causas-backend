@@ -25,7 +25,7 @@ const logger = require('./logger');
 //     pero quedan inertes hasta que se refactorice el pipeline.
 
 let documentSyncInstance = null
-let documentTransportProbeDone = false
+// let documentTransportProbeDone = false
 function getDocumentSyncOption () {
   console.log('🔍 getDocumentSyncOption: DOCUMENT_SYNC =', process.env.DOCUMENT_SYNC, 'DOCUMENT_STORAGE =', process.env.DOCUMENT_STORAGE)
   if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null

@@ -404,6 +404,15 @@ class UnifiedQuery {
       console.log(`✅ Libro/Tipo seleccionado: ${type}`)
       await this.timeout(600 + Math.floor(Math.random() * 1000))
 
+      const shown = await this.page.evaluate(() => ({
+        competencia: document.querySelector('select#competencia')?.value,
+        corte: document.querySelector('select#conCorte')?.value,
+        tribunal: document.querySelector('select#conTribunal')?.value
+      }))
+      if (shown.corte !== String(corteValue) || shown.tribunal !== String(tribuneValue)) {
+        throw new Error(`Filtros no aplicados. Pedido: ${corteValue}/${tribuneValue}. En pantalla: ${JSON.stringify(shown)}`)
+      }
+
       // Llenar rol y año
       const roleNumber = paramsRol[0]
       const year = paramsRol[1]
@@ -564,6 +573,7 @@ class UnifiedQuery {
       await this.scrape.execute(anchor.script)
       // justo después de: await this.scrape.execute(anchor.script)
       const seen = []
+      const errs = []
       const onResp = (r) => {
         const u = r.url()
         if (!u.includes('google.com/recaptcha') && !u.includes('gstatic')) {
