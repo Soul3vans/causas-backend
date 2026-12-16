@@ -17,22 +17,19 @@
  *  - Quita carpetas de folio vacías, pero nunca historial/ ni la carpeta de la causa.
  */
 
-const fs = require('node:fs/promises')
-const path = require('node:path')
-const { createPathGuard, isSafeRelPath } = require('./safe-paths')
-const { dropEntries, saveManifest } = require('./document-manifest')
+const { isSafeRelPath } = require('./safe-paths')
+const { dropEntries } = require('./document-manifest')
+const { createLocalStorage } = require('./document-storage-local')
 
-function createDocumentPruner ({ root, storage, logger = console } = {}) {
-  const guard = createPathGuard(root)
-
+function createDocumentPruner ({ root, storage = createLocalStorage({ root }), logger = console } = {}) {
   /**
    * @param {{tribunalId, rol, manifest: object, plan: {toPrune: Array, complete: boolean}, dryRun?: boolean}} args
    * @returns {Promise<{dryRun: boolean, blocked: string|null, deleted: Array, missing: string[], skipped: Array}>}
    */
   async function prune ({ tribunalId, rol, manifest, plan, dryRun = true }) {
     const result = { dryRun, blocked: null, deleted: [], missing: [], skipped: [] }
-    const dir = guard.caseDir(tribunalId, rol)
-    await guard.assertNoSymlink(dir)
+    const identity = { tribunalId: String(tribunalId), rol: String(rol) }
+    await storage.prepareCase(identity)
 
     if (!plan.complete) {
       result.blocked = 'sincronización incompleta: no se poda hasta que no quede nada pendiente'
@@ -50,18 +47,8 @@ function createDocumentPruner ({ root, storage, logger = console } = {}) {
         continue
       }
 
-      const target = guard.resolveInCase(dir, entry.relPath)
-      await guard.assertNoSymlink(target)
-
-      let exists = true
-
-     try { await fs.lstat(target) } catch (error) {
-        if (error.code === 'ENOENT') exists = false
-        else throw error
-      }
-
-      if (!exists) {
-        console.log('[PRUNER] ENOENT en:', target)
+      const found = await storage.stat(identity, entry.relPath)
+      if (!found) {
         result.missing.push(key)
         removedKeys.push(key) // el archivo ya no está: la entrada sobra
         continue
@@ -71,19 +58,13 @@ function createDocumentPruner ({ root, storage, logger = console } = {}) {
       result.deleted.push({ key, relPath: entry.relPath })
       if (dryRun) continue
 
-      await fs.rm(target, { force: true })
+      await storage.remove(identity, entry.relPath)
       removedKeys.push(key)
-
-      // carpeta de folio vacía → se quita; historial/ y la causa se conservan
-      const parent = path.dirname(target)
-      if (path.relative(dir, parent) !== 'historial') {
-        await fs.rmdir(parent).catch(() => {}) // ENOTEMPTY: aún tiene archivos
-      }
     }
 
     if (!dryRun && removedKeys.length) {
       dropEntries(manifest, removedKeys)
-      await saveManifest(path.join(dir, 'manifest.json'), manifest)
+      await storage.saveManifest(identity, manifest)
     }
     return result
   }
