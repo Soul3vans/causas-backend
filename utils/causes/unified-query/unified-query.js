@@ -583,7 +583,7 @@ class UnifiedQuery {
       const onErr = (e) => errs.push(e.message)
       this.page.on('response', onResp)
       this.page.on('pageerror', onErr)
-      console.log('🖱️ onclick a ejecutar:', anchor.script.slice(0, 120))
+      // console.log('🖱️ onclick a ejecutar:', anchor.script.slice(0, 120))
 
       try {
         await this.page.waitForSelector('#modalDetalleCivil', { timeout: 20000 }) // sin visible:true
