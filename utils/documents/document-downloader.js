@@ -149,7 +149,7 @@ async function downloadOne (item, openWriter, options) {
     if (Number.isFinite(declared) && declared > maxBytes) {
       throw new DownloadError('TOO_LARGE', `content-length ${declared} > ${maxBytes}`)
     }
-    if (!response.body) throw new DownloadError('NOT_PDF', 'respuesta sin cuerpo')
+    if (!response.body) throw new DownloadError('NOT_PDF', describeHead(head, contentType, bytes, response.headers.get('content-length')))
 
     writer = await openWriter()
 
@@ -166,7 +166,7 @@ async function downloadOne (item, openWriter, options) {
         if (verdict === 'more') {
           head = Buffer.concat([head, chunk]).subarray(0, HEAD_BYTES)
           verdict = checkPdfHead(head, false)
-          if (verdict === 'bad') throw new DownloadError('NOT_PDF', describeHead(head, contentType))
+          if (verdict === 'bad') throw new DownloadError('NOT_PDF', describeHead(head, contentType, bytes, response.headers.get('content-length')))
         }
         hash.update(chunk)
         await writer.write(chunk)
@@ -178,7 +178,7 @@ async function downloadOne (item, openWriter, options) {
     }
 
     if (verdict === 'more' && checkPdfHead(head, true) !== 'ok') {
-      throw new DownloadError('NOT_PDF', describeHead(head, contentType))
+      throw new DownloadError('NOT_PDF', describeHead(head, contentType, bytes, response.headers.get('content-length')))
     }
 
     const done = writer
