@@ -386,17 +386,42 @@ class UnifiedQuery {
       console.log(`✅ Competencia seleccionada: ${competenciaValue}`)
       await this.timeout(600 + Math.floor(Math.random() * 1000))
 
-      // Seleccionar corte
-      await this.page.click('select#conCorte', { delay: 500 })
-      await this.page.select('select#conCorte', corteValue.toString())
-      console.log(`✅ Corte seleccionada: ${corteValue}`)
-      await this.timeout(600 + Math.floor(Math.random() * 1000))
+      // Seleccionar corte y tribunal con reintentos: al elegir corte la lista
+      // de tribunales se recarga y puede reiniciar la corte a "0" (Todos).
+      const selectCourtAndTribunal = async () => {
+        const before = await this.page.$$eval('select#conTribunal option', o => o.length)
 
-      // Seleccionar tribunal
-      await this.page.click('select#conTribunal', { delay: 500 })
-      await this.page.select('select#conTribunal', tribuneValue.toString())
-      console.log(`✅ Tribunal seleccionado: ${tribuneValue}`)
-      await this.timeout(600 + Math.floor(Math.random() * 1000))
+        await this.page.click('select#conCorte', { delay: 500 })
+        const corteSel = await this.page.select('select#conCorte', corteValue.toString())
+        if (corteSel.length === 0) throw new Error(`Corte ${corteValue} no existe en el selector`)
+
+        // La lista de tribunales debe cambiar (se filtra por corte) antes de elegir tribunal.
+        // Si la corte es "0" (Todos), la lista no cambia y no hay que esperar.
+        if (String(corteValue) !== '0') {
+          await this.page.waitForFunction(
+            (n) => document.querySelectorAll('select#conTribunal option').length !== n,
+            { timeout: 15000 },
+            before
+          )
+        }
+        await this.timeout(500)
+        await this.page.click('select#conTribunal', { delay: 500 })
+       const tribSel = await this.page.select('select#conTribunal', tribuneValue.toString())
+        if (tribSel.length === 0) throw new Error(`Tribunal ${tribuneValue} no existe en el selector`)
+
+        await this.timeout(500)
+        return this.page.evaluate(() => ({
+          corte: document.querySelector('select#conCorte')?.value,
+          tribunal: document.querySelector('select#conTribunal')?.value
+        }))
+      }
+      let filtersShown
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        filtersShown = await selectCourtAndTribunal()
+        if (filtersShown.corte === String(corteValue) && filtersShown.tribunal === String(tribuneValue)) break
+        console.warn(`⚠️ Filtros no aplicados (intento ${attempt}/3). Pedido: ${corteValue}/${tribuneValue}. En pantalla: ${JSON.stringify(filtersShown)}`)
+      }
+      console.log(`✅ Corte/tribunal en pantalla: ${filtersShown.corte}/${filtersShown.tribunal}`)
 
       // Seleccionar libro/tipo
       const [type, ...paramsRol] = rol.split('-')
