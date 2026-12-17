@@ -81,9 +81,13 @@ function checkPdfHead (head, final) {
 }
 
 /** Descripción segura del inicio del cuerpo, para diagnosticar NOT_PDF. */
-function describeHead (head, contentType) {
-  const text = Buffer.from(head.subarray(0, 40)).toString('latin1').replace(/[^\x20-\x7e]/g, '.')
-  return `content-type=${contentType || 'n/a'}; inicio="${text}"`
+function describeHead (head, contentType, bytes, declaredLength) {
+  const raw = Buffer.from(head.subarray(0, 1024)).toString('latin1')
+  const title = (/<title[^>]*>([^<]{0,80})/i.exec(raw) || [])[1] || null
+  const visible = raw.replace(/<script[\s\S]*?(<\/script>|$)/gi, ' ').replace(/<[^>]*>/g, ' ')
+    .replace(/[A-Za-z0-9_\-+\/=]{30,}/g, '[x]').replace(/[^\x20-\x7e]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)
+  const start = raw.slice(0, 40).replace(/[^\x20-\x7e]/g, '.')
+  return `content-type=${contentType || 'n/a'}; len=${declaredLength ?? 'n/a'}; leidos=${bytes}; titulo=${JSON.stringify(title)}; texto=${JSON.stringify(visible)}; inicio="${start}"`
 }
 
 /** Arma la URL final validando lista blanca. Nunca incluye datos fuera de action/campo/token. */
