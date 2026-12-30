@@ -25,122 +25,41 @@ const logger = require('./logger');
 //     pero quedan inertes hasta que se refactorice el pipeline.
 
 let documentSyncInstance = null
-// let documentTransportProbeDone = false
-function getDocumentSyncOption () {
-  console.log('🔍 getDocumentSyncOption: DOCUMENT_SYNC =', process.env.DOCUMENT_SYNC, 'DOCUMENT_STORAGE =', process.env.DOCUMENT_STORAGE)
-  if ((process.env.DOCUMENT_SYNC || 'off').toLowerCase() !== 'on') return null
-  // Una mala configuración (módulo faltante, dir no escribible…) NUNCA debe romper la actualización de la causa.
-  try {
-     const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE) ? process.env.DOCUMENT_PRUNE : 'dry-run'
-     if (!documentSyncInstance) {
-       const { createDocumentSync } = require('./documents/document-sync')
-       const { buildDocumentStorage } = require('./documents/storage-factory')
-       const storage = buildDocumentStorage({ logger })   // lanza si gridfs no está listo
-       documentSyncInstance = createDocumentSync({ storage })
-       console.log(`📁 document-sync activo · almacenamiento: ${storage.kind} · poda: ${prune}`)
-     }
-     return { sync: documentSyncInstance.sync, prune }
-   } catch (error) {
-     console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
-     return null
-   }
 
- /**  try {
-    const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE) ? process.env.DOCUMENT_PRUNE : 'dry-run'
+function getDocumentSyncOption () {
+  const enabled = (process.env.DOCUMENT_SYNC || 'off').toLowerCase() === 'on'
+
+  console.log(
+    '🔍 getDocumentSyncOption: DOCUMENT_SYNC =',
+    process.env.DOCUMENT_SYNC,
+    'DOCUMENT_STORAGE =',
+    process.env.DOCUMENT_STORAGE
+  )
+
+  if (!enabled) return null
+
+  const prune = ['off', 'dry-run', 'on'].includes(process.env.DOCUMENT_PRUNE)
+    ? process.env.DOCUMENT_PRUNE
+    : 'dry-run'
+
+  try {
     if (!documentSyncInstance) {
       const { createDocumentSync } = require('./documents/document-sync')
-      documentSyncInstance = createDocumentSync({
-        root: process.env.DOCUMENTS_DIR || undefined,
-        downloaderOptions: {
-          fetchImpl: async (url, options = {}) => {
-            const page = scrape.getPage()
-            const cookies = await page.cookies(url)
-            const cookieHeader = cookies
-              .map(({ name, value }) => `${name}=${value}`)
-              .join('; ')
+      const { buildDocumentStorage } = require('./documents/storage-factory')
 
-            /**return globalThis.fetch(url, {
-              ...options,
-              headers: {
-                ...options.headers,
-                Cookie: cookieHeader,
-                Referer: 'https://oficinajudicialvirtual.pjud.cl/'
-              }
-            })**/
-/*	  try {
-             return await globalThis.fetch(url, {
-               ...options,
-                headers: {
-                  ...options.headers,
-                  Cookie: cookieHeader,
-                  Referer: 'https://oficinajudicialvirtual.pjud.cl/'
-                }
-              })
-            } catch (error) {
-              const errorCode = error.cause?.code || error.code || error.name
+      const storage = buildDocumentStorage({ logger })
+      documentSyncInstance = createDocumentSync({ storage })
 
-              // Solo una prueba por proceso para no volver a solicitar cada PDF fallido.
-              // No registrar url: su query string contiene el token del documento.
-              if (errorCode === 'ECONNRESET' && !documentTransportProbeDone) {
-                documentTransportProbeDone = true
-                const safeUrl = new URL(url)
-
-                console.warn('🔬 Node fetch falló; probando el mismo documento desde Puppeteer', {
-                  host: safeUrl.host,
-                  path: safeUrl.pathname,
-                  code: errorCode,
-                  cause: error.cause?.message || error.message
-                })
-
-                try {
-                  const browserResult = await page.evaluate(async (documentUrl) => {
-                    try {
-                      const response = await fetch(documentUrl, {
-                        credentials: 'include',
-                        headers: { Range: 'bytes=0-4' }
-                      })
-                      const reader = response.body?.getReader()
-                      const first = reader ? await reader.read() : null
-                      if (reader) await reader.cancel().catch(() => {})
-
-                      return {
-                        ok: true,
-                        status: response.status,
-                        contentType: response.headers.get('content-type'),
-                        bytes: first?.value
-                          ? Array.from(first.value.slice(0, 5))
-                          : []
-                      }
-                    } catch (probeError) {
-                      return {
-                        ok: false,
-                        name: probeError.name,
-                        message: probeError.message
-                      }
-                    }
-                  }, url)
-
-                  console.warn('🔬 Resultado de prueba Puppeteer:', browserResult)
-                } catch (probeError) {
-                  console.warn('🔬 No se pudo ejecutar la prueba Puppeteer:', {
-                    name: probeError.name,
-                    message: probeError.message
-                  })
-                }
-              }
-
-              throw error
-            }
-          }
-        }
-      })
+      console.log(`📁 document-sync activo · almacenamiento: ${storage.kind} · poda: ${prune}`)
     }
+
     return { sync: documentSyncInstance.sync, prune }
   } catch (error) {
-    console.error(`❌ document-sync desactivado en esta ejecución: ${error.stack || error.message}`)
-    return null
-  }*/
+    console.error(`❌ Error crítico inicializando document-sync: ${error.stack || error.message}`)
+    throw error
+  }
 }
+
 
 /**
  * Error específico: la causa no existe / no fue encontrada en el sitio del Poder Judicial.

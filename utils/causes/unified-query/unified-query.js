@@ -386,42 +386,114 @@ class UnifiedQuery {
       console.log(`✅ Competencia seleccionada: ${competenciaValue}`)
       await this.timeout(600 + Math.floor(Math.random() * 1000))
 
-      // Seleccionar corte y tribunal con reintentos: al elegir corte la lista
-      // de tribunales se recarga y puede reiniciar la corte a "0" (Todos).
+      
+      // Seleccionar corte y tribunal con espera dinámica y reintentos reales.
       const selectCourtAndTribunal = async () => {
-        const before = await this.page.$$eval('select#conTribunal option', o => o.length)
+        // Esperar a que exista la opción de corte solicitada.
+        await this.page.waitForFunction(
+          (value) => {
+            const select = document.querySelector('select#conCorte')
+            return select && Array.from(select.options).some(
+              option => option.value === value && !option.disabled
+            )
+          },
+          { timeout: 15000 },
+          String(corteValue)
+        )
 
-        await this.page.click('select#conCorte', { delay: 500 })
-        const corteSel = await this.page.select('select#conCorte', corteValue.toString())
-        if (corteSel.length === 0) throw new Error(`Corte ${corteValue} no existe en el selector`)
+        const corteSel = await this.page.select(
+          'select#conCorte',
+          String(corteValue)
+        )
 
-        // La lista de tribunales debe cambiar (se filtra por corte) antes de elegir tribunal.
-        // Si la corte es "0" (Todos), la lista no cambia y no hay que esperar.
-        if (String(corteValue) !== '0') {
-          await this.page.waitForFunction(
-            (n) => document.querySelectorAll('select#conTribunal option').length !== n,
-            { timeout: 15000 },
-            before
-          )
+        if (corteSel.length === 0) {
+          throw new Error(`No se pudo seleccionar la corte ${corteValue}`)
         }
-        await this.timeout(500)
-        await this.page.click('select#conTribunal', { delay: 500 })
-       const tribSel = await this.page.select('select#conTribunal', tribuneValue.toString())
-        if (tribSel.length === 0) throw new Error(`Tribunal ${tribuneValue} no existe en el selector`)
 
-        await this.timeout(500)
-        return this.page.evaluate(() => ({
+        // Esperar a que el tribunal solicitado esté disponible.
+        await this.page.waitForFunction(
+          (value) => {
+            const select = document.querySelector('select#conTribunal')
+            return select &&
+              !select.disabled &&
+              Array.from(select.options).some(
+                option => option.value === value && !option.disabled
+              )
+          },
+          { timeout: 15000 },
+          String(tribuneValue)
+        )
+
+        const tribSel = await this.page.select(
+          'select#conTribunal',
+          String(tribuneValue)
+        )
+
+        if (tribSel.length === 0) {
+          throw new Error(`No se pudo seleccionar el tribunal ${tribuneValue}`)
+        }
+
+        return await this.page.evaluate(() => ({
+          competencia: document.querySelector('select#competencia')?.value,
           corte: document.querySelector('select#conCorte')?.value,
           tribunal: document.querySelector('select#conTribunal')?.value
         }))
       }
+
       let filtersShown
+      let lastFilterError
+
       for (let attempt = 1; attempt <= 3; attempt++) {
-        filtersShown = await selectCourtAndTribunal()
-        if (filtersShown.corte === String(corteValue) && filtersShown.tribunal === String(tribuneValue)) break
-        console.warn(`⚠️ Filtros no aplicados (intento ${attempt}/3). Pedido: ${corteValue}/${tribuneValue}. En pantalla: ${JSON.stringify(filtersShown)}`)
+        try {
+          filtersShown = await selectCourtAndTribunal()
+
+          if (
+            filtersShown.competencia === String(competenciaValue) &&
+            filtersShown.corte === String(corteValue) &&
+            filtersShown.tribunal === String(tribuneValue)
+          ) {
+            lastFilterError = null
+            break
+          }
+
+          lastFilterError = new Error(
+            `Filtros incorrectos: ${JSON.stringify(filtersShown)}`
+          )
+        } catch (error) {
+          lastFilterError = error
+        }
+
+        console.warn(
+          `⚠️ Error aplicando filtros (intento ${attempt}/3):`,
+          lastFilterError.message
+        )
+
+        if (attempt < 3) {
+          await this.timeout(1000 * attempt)
+        }
       }
-      console.log(`✅ Corte/tribunal en pantalla: ${filtersShown.corte}/${filtersShown.tribunal}`)
+
+      if (lastFilterError) {
+        const diagnostic = await this.page.evaluate(() => ({
+          competencia: document.querySelector('select#competencia')?.value,
+          cortes: Array.from(
+            document.querySelector('select#conCorte')?.options || []
+          ).map(o => ({ value: o.value, text: o.textContent.trim() })),
+          tribunales: Array.from(
+            document.querySelector('select#conTribunal')?.options || []
+          ).map(o => ({ value: o.value, text: o.textContent.trim() }))
+        }))
+
+        console.error('❌ Diagnóstico final de filtros:', diagnostic)
+        throw new Error(
+          `No se pudieron aplicar los filtros después de 3 intentos: ${lastFilterError.message}`
+        )
+      }
+
+      console.log(
+        `✅ Filtros verificados: competencia ${filtersShown.competencia}, corte ${filtersShown.corte}, tribunal ${filtersShown.tribunal}`
+      )
+
 
       // Seleccionar libro/tipo
       const [type, ...paramsRol] = rol.split('-')

@@ -82,7 +82,8 @@ const toIso = (d) => (d && typeof d.toISODate === 'function' ? d.toISODate() : d
  * @param {DesiredDoc[]} desired
  * @param {{start: object, end: object}|null} window  (luxon) o null
  */
-function planSync (manifest, desired, window) {
+function planSync (manifest, desired, window, { missingKeys = [] } = {}) {
+  const missing = missingKeys instanceof Set ? missingKeys : new Set(missingKeys)
   const start = window ? toIso(window.start) : null
   const end = window ? toIso(window.end) : null
   const hasWindow = Boolean(start && end)
@@ -104,8 +105,11 @@ function planSync (manifest, desired, window) {
     // con ESA misma huella del historial; si el historial cambió, se vuelve a bajar.
     const fresh = item.historyFingerprint === undefined ||
       existing?.historyFingerprint === item.historyFingerprint
-    if (existing && existing.status === 'DONE' && fresh) alreadyDone.push(item)
-    else toDownload.push(item)
+    if (existing && existing.status === 'DONE' && fresh && !missing.has(item.key)) {
+      alreadyDone.push(item)
+    } else {
+      toDownload.push(item)
+    }
   }
 
   const toPrune = hasWindow
@@ -140,6 +144,17 @@ function recordDone (manifest, item, { sha256, bytes }, now = new Date()) {
 
 function recordFailure (manifest, item, error, now = new Date()) {
   const previous = manifest.entries[item.key]
+  const timestamp = now.toISOString()
+
+  // Una recuperación fallida no destruye los metadatos de un PDF válido.
+  if (previous?.status === 'DONE') {
+    previous.attempts = (previous.attempts || 0) + 1
+    previous.lastError = cleanError(error)
+    previous.lastAttemptAt = timestamp
+    manifest.updatedAt = timestamp
+    return previous
+  }
+
   manifest.entries[item.key] = {
     group: item.group,
     kind: item.kind,
@@ -151,9 +166,10 @@ function recordFailure (manifest, item, error, now = new Date()) {
     historyFingerprint: null,
     attempts: (previous?.attempts || 0) + 1,
     lastError: cleanError(error),
-    updatedAt: now.toISOString()
+    lastAttemptAt: timestamp,
+    updatedAt: timestamp
   }
-  manifest.updatedAt = now.toISOString()
+  manifest.updatedAt = timestamp
   return manifest.entries[item.key]
 }
 

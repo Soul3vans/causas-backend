@@ -263,7 +263,11 @@ class JobDispatcher extends EventEmitter {
         if (available <= 0) continue
 
         const moveCount = Math.min(free, available)
-        const jobsToMove = await ScraperJobs.find({ ownerWorkerId: source, status: 'QUEUED' })
+
+        const jobsToMove = await ScraperJobs.find({
+          ownerWorkerId: source,
+          status: 'QUEUED'
+        })
           .sort({ createdAt: 1 })
           .limit(moveCount)
           .select('_id')
@@ -271,16 +275,32 @@ class JobDispatcher extends EventEmitter {
         if (jobsToMove.length === 0) continue
 
         const ids = jobsToMove.map(j => j._id)
-        await ScraperJobs.updateMany({ _id: { $in: ids } }, { ownerWorkerId: target })
+
+        const result = await ScraperJobs.updateMany(
+          {
+            _id: { $in: ids },
+            ownerWorkerId: source,
+            status: 'QUEUED'
+          },
+          { $set: { ownerWorkerId: target } }
+        )
+
+        const moved = result.modifiedCount ?? result.nModified ?? 0
+
+        if (moved === 0) continue
+
         touchedTargets.add(target)
 
-        counts[target] = (counts[target] || 0) + ids.length
-        counts[source] = (counts[source] || 0) - ids.length
-        free -= ids.length
+        counts[target] = (counts[target] || 0) + moved
+        counts[source] = Math.max(0, (counts[source] || 0) - moved)
+        free -= moved
 
-        logger.info(`↔️ JobDispatcher: ${ids.length} causas movidas de W${source + 1}→W${target + 1} (front-draining)`)
+        logger.info(
+          `↔️ JobDispatcher: ${moved} causas movidas de W${source + 1}→W${target + 1} (front-draining)`
+        )
       }
     }
+
     if (touchedTargets.size > 0) {
       this.emit('jobsAssigned', { workerIds: [...touchedTargets] })
     }

@@ -57,15 +57,18 @@ function createGridFsStorage ({ bucket, manifests, logger = console } = {}) {
       try {
         return { manifest: validateManifest(doc.manifest, identity), recovered: false }
       } catch (error) {
-        // se conserva el dañado para inspección y se parte de cero (nunca se poda con datos dudosos)
-        await manifests.insertOne({ _id: `${_id}#corrupt-${Date.now()}`, manifest: doc.manifest, reason: error.message })
-        await manifests.deleteOne({ _id })
-        return { manifest: createManifest(identity), recovered: true, reason: error.message }
+        // Nunca sustituir ni eliminar automáticamente un manifiesto inválido.
+        logger.error?.(`❌ Manifiesto GridFS inválido para ${_id}: ${error.message}`)
+        throw new Error(
+          `Manifiesto GridFS inválido para ${_id}; registro conservado: ${error.message}`
+        )
       }
     },
 
     async saveManifest (identity, manifest) {
-      await manifests.replaceOne({ _id: idOf(identity) }, { _id: idOf(identity), manifest }, { upsert: true })
+      const _id = idOf(identity)
+      validateManifest(manifest, identity)
+      await manifests.replaceOne({ _id }, { _id, manifest }, { upsert: true })
     },
 
     async stat (identity, relPath) {

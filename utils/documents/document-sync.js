@@ -68,16 +68,42 @@ function createDocumentSync ({ root, storage = createLocalStorage({ root }), dow
     const fingerprint = computeHistoryFingerprint(rows)
     const window = computeWindow(rows.map(r => r.fecTramite), { now })
 
-    // ---- ¿hay algo que hacer? ----
+    // Solo el historial dentro de la ventana puede generar trabajo pendiente.
+    const isEntryWithinWindow = (entry) => {
+      if (!window || !entry || !entry.fecha) return false
+      const fecha = String(entry.fecha).slice(0, 10)
+      return fecha >= window.start.toISODate() && fecha <= window.end.toISODate()
+    }
+
+    const isActionableEntry = (key) => {
+      const entry = manifest.entries[key]
+      if (!entry) return false
+      if (entry.group === 'fijo') return true
+      if (entry.group === 'historial') return isEntryWithinWindow(entry)
+      return false
+    }
+
+    // Las ausencias físicas solo importan si el documento sigue siendo elegible.
+    const missingKeys = new Set(stale.filter(isActionableEntry))
+
+    // Un ebook ausente debe recuperarse aunque Atlas lo registre como DONE.
     const ebook = manifest.entries['fijo:ebook']
-    const historyChanged = !(ebook && ebook.status === 'DONE' && ebook.historyFingerprint === fingerprint)
-    const hasPending = Object.values(manifest.entries).some(e => e.status !== 'DONE')
+    const historyChanged =
+      !(ebook && ebook.status === 'DONE' && ebook.historyFingerprint === fingerprint) ||
+      stale.includes('fijo:ebook')
+
+    const hasPending = Object.values(manifest.entries).some(entry => {
+      if (entry.status === 'DONE') return false
+      if (entry.group === 'fijo') return true
+      return entry.group === 'historial' && isEntryWithinWindow(entry)
+    })
+
     if (stale.some(isAnexoCausaKey) || Object.entries(manifest.entries).some(([k, e]) => isAnexoCausaKey(k) && e.status !== 'DONE')) {
-      manifest.meta.anexosCausaListed = false // hay que volver a listar para obtener tokens nuevos
+      manifest.meta.anexosCausaListed = false
     }
     const needsAnexosCausa = manifest.meta.anexosCausaListed !== true
 
-    if (!historyChanged && !hasPending && !needsAnexosCausa && stale.length === 0) {
+    if (!historyChanged && !hasPending && !needsAnexosCausa && missingKeys.size === 0 && listingErrors === 0) {
       // Sin cambios no se abre ninguna carpeta ni se descarga. La poda solo mira
       // el manifest y la ventana, así que puede ejecutarse igual si se pidió
       // (p. ej. al pasar de 'dry-run' a 'on' sin que haya cambios nuevos).
@@ -136,16 +162,22 @@ function createDocumentSync ({ root, storage = createLocalStorage({ root }), dow
     }
 
     // ---- descarga ----
-    const plan = M.planSync(manifest, desired, window)
+    const plan = M.planSync(manifest, desired, window, { missingKeys })
     const downloaded = await dl.downloadAll({ ...ident, items: plan.toDownload, manifest, fetchImpl })
+
     if (listedAnexosCausa) manifest.meta.anexosCausaListed = true
-    await storage.saveManifest(ident, manifest)
+
+    try {
+      await storage.saveManifest(ident, manifest)
+    } catch (error) {
+      throw new Error(`No se pudo guardar el manifiesto antes de la poda: ${error.message}`)
+    }
 
     // ---- poda (al final, y solo con todo completo) ----
     let pruned = null
     if (prune !== 'off') {
       const pruneEligible = M.planSync(manifest, desired, window)
-      pruneEligible.complete = pruneEligible.complete && listingErrors === 0
+      pruneEligible.complete = pruneEligible.complete && downloaded.complete && downloaded.failed.length === 0 && listingErrors === 0
       pruned = await pr.prune({ ...ident, manifest, plan: pruneEligible, dryRun: prune !== 'on' })
     }
 

@@ -17,7 +17,7 @@
 const crypto = require('node:crypto')
 const { ALLOWED_ACTION, TOKEN } = require('./historial-parser')
 const { isSafeRelPath, PathSecurityError } = require('./safe-paths')
-const { recordDone, recordFailure, dropEntries } = require('./document-manifest')
+const { recordDone, recordFailure } = require('./document-manifest')
 const { createLocalStorage } = require('./document-storage-local')
 
 // ─────────────── AJUSTABLES ───────────────
@@ -224,9 +224,13 @@ function createDocumentDownloader ({
 
     // Guardados del manifest en serie (dos carriles comparten el mismo objeto).
     let saveChain = Promise.resolve()
+    let saveError = null
     const persist = () => {
       saveChain = saveChain.then(() => storage.saveManifest(identity, manifest)).catch(
-        (e) => logger.warn(`⚠️ no se pudo guardar manifest de ${rol}: ${e.message}`))
+        (e) => {
+          saveError = e
+          logger.warn(`⚠️ no se pudo guardar manifest de ${rol}: ${e.message}`)
+        })
       return saveChain
     }
 
@@ -266,30 +270,31 @@ function createDocumentDownloader ({
     const lanes = Math.max(1, Math.min(concurrency, items.length || 1))
     await Promise.all(Array.from({ length: lanes }, lane))
     await saveChain
-    return { done, failed, complete: failed.length === 0 }
+    return { done, failed, complete: failed.length === 0 && saveError === null }
   }
 
   /**
-   * El manifest solo vale si el archivo sigue en disco. Quita las entradas
-   * DONE cuyo archivo falta o cambió de tamaño, para que se vuelvan a bajar
-   * (p. ej. si alguien borró un PDF a mano).
-   * @returns {Promise<string[]>} claves descartadas
+   * Comprueba la presencia física sin modificar el manifiesto central.
+   * Las entradas ausentes se conservan para permitir su recuperación.
+   * @returns {Promise<string[]>} claves de archivos ausentes o alterados
    */
   async function reconcile ({ tribunalId, rol, manifest }) {
     const identity = { tribunalId: String(tribunalId), rol: String(rol) }
     await storage.prepareCase(identity)
-    const stale = []
+    const missingKeys = []
+
     for (const [key, entry] of Object.entries(manifest.entries)) {
       if (entry.status !== 'DONE') continue
+
       try {
         const found = await storage.stat(identity, entry.relPath)
-        if (!found || found.bytes !== entry.bytes) stale.push(key)
+        if (!found || found.bytes !== entry.bytes) missingKeys.push(key)
       } catch {
-        stale.push(key)
+        missingKeys.push(key)
       }
     }
-    if (stale.length) dropEntries(manifest, stale)
-    return stale
+
+    return missingKeys
   }
 
   return { downloadAll, reconcile }

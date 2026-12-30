@@ -1,3 +1,6 @@
+require('dotenv').config({
+  path: process.env.NODE_ENV === 'production' ? 'production.env' : 'variables.env'
+})
 const express = require('express')
 const { ApolloServer, AuthenticationError } = require('apollo-server-express')
 const cors = require('cors')
@@ -12,7 +15,6 @@ const logger = require('./utils/logger')
 const typeDefsFilePath = path.join(__dirname, 'gql/typeDefs.gql')
 const typeDefs = fs.readFileSync(typeDefsFilePath, 'utf-8')
 const resolvers = require('./resolvers')
-require('dotenv').config({ path: 'variables.env' })
 
 const Users = require('./models/Users')
 const Activity = require('./models/Activity')
@@ -126,28 +128,34 @@ logger.info('📝 Morgan HTTP logging configurado con Winston')
 
 const allowedOrigins = (process.env.CORS_ORIGIN_URI || '')
   .split(',')
-  .map(o => o.trim())
-  .filter(Boolean);
+  .map(origin => origin.trim().replace(/\/+$/, ''))
+  .filter(Boolean)
 
-console.log('🔍 DEBUG CORS - allowedOrigins:', allowedOrigins);
-console.log('🔍 DEBUG CORS - process.env.CORS_ORIGIN_URI:', process.env.CORS_ORIGIN_URI);
-
-app.use(cors({
+const corsOptions = {
   origin: (origin, callback) => {
-	// ======= DESCOMENTAR PARA DEBUG DE CORS ========
-    // console.log(`🔍 DEBUG CORS - Checking origin: "${origin}"`);
-    // console.log(`🔍 DEBUG CORS - Against allowedOrigins: ${JSON.stringify(allowedOrigins)}`);
-    // console.log(`🔍 DEBUG CORS - Is included: ${allowedOrigins.includes(origin)}`);
-    
-    // Permite requests sin origin (Postman, curl, apps móviles)
-    if (!origin) return callback(null, true);
+    // Permitir solicitudes sin Origin (curl, aplicaciones móviles, etc.)
+    if (!origin) return callback(null, true)
+
     if (allowedOrigins.includes(origin)) {
-      return callback(null, true);
+      return callback(null, true)
     }
-    callback(new Error(`Origen no permitido por CORS: ${origin}`));
+
+    logger.warn('🚫 CORS: origen rechazado', {
+      origin,
+      allowedOrigins
+    })
+
+    // Rechazar sin generar un error interno HTTP 500
+    return callback(null, false)
   },
-  credentials: true
-}));
+  credentials: true,
+  optionsSuccessStatus: 204
+}
+
+logger.info('🌐 CORS configurado', { allowedOrigins })
+
+// CORS global: también gestiona automáticamente OPTIONS
+app.use(cors(corsOptions))
 
 // ========== APOLLO SERVER CON TIMEOUT ==========
 const server = new ApolloServer({
@@ -199,19 +207,10 @@ async function startServer() {
     logger.info('✅ Apollo Server iniciado')
     console.log('✅ Apollo Server iniciado')
 
-    server.applyMiddleware({ 
-	  app, 
-	  cors: { 
-		origin: (origin, callback) => {
-		  if (!origin) return callback(null, true);
-		  if (allowedOrigins.includes(origin)) {
-			return callback(null, true);
-		  }
-		  callback(new Error(`Origen no permitido por CORS: ${origin}`));
-		},
-		credentials: true 
-	  }  
-	})
+    server.applyMiddleware({
+      app,
+      cors: false
+    })
     logger.info('✅ Middleware de Apollo aplicado')
     console.log('✅ Middleware de Apollo aplicado')
 
