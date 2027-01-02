@@ -1,0 +1,340 @@
+[1mdiff --git a/utils/job-dispatcher.js b/utils/job-dispatcher.js[m
+[1mindex 714b432..f230451 100644[m
+[1m--- a/utils/job-dispatcher.js[m
+[1m+++ b/utils/job-dispatcher.js[m
+[36m@@ -32,6 +32,14 @@[m [mclass JobDispatcher extends EventEmitter {[m
+   constructor (options = {}) {[m
+     super()[m
+     this.concurrency = options.concurrency[m
+[32m+[m[32m    this.ActiveCaseJobs = options.ActiveCaseJobs[m
+[32m+[m[32m    if (!this.ActiveCaseJobs) {[m
+[32m+[m[32m      throw new Error('JobDispatcher requiere el modelo ActiveCaseJobs')[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    this.ScraperJobs = options.ScraperJobs || ScraperJobs[m
+[32m+[m[32m    this.ProcessStatus = options.ProcessStatus || ProcessStatus[m
+[32m+[m[32m    this.ScrapingOverflow = options.ScrapingOverflow || ScrapingOverflow[m
+     this.umbralPorWorker = options.umbralPorWorker ?? DEFAULTS.umbralPorWorker[m
+     this.drainEveryNCompletions = options.drainEveryNCompletions ?? DEFAULTS.drainEveryNCompletions[m
+     this._completionCounter = 0[m
+[36m@@ -45,35 +53,98 @@[m [mclass JobDispatcher extends EventEmitter {[m
+     if (!causesData?.length) return [][m
+ [m
+     const counts = await this._getQueueCounts()[m
+[31m-    const remaining = [...causesData][m
+     const created = [][m
+[32m+[m[32m    const seen = new Set()[m
+[32m+[m
+[32m+[m[32m    const uniqueCauses = causesData.filter(cause => {[m
+[32m+[m[32m      const id = String(cause.processId)[m
+[32m+[m
+[32m+[m[32m      if (!cause.processId || seen.has(id)) return false[m
+[32m+[m
+[32m+[m[32m      seen.add(id)[m
+[32m+[m[32m      return true[m
+[32m+[m[32m    })[m
+ [m
+[31m-    for (let workerId = 0; workerId < this.concurrency && remaining.length > 0; workerId++) {[m
+[31m-      const free = this.umbralPorWorker - (counts[workerId] || 0)[m
+[32m+[m[32m    const remaining = [...uniqueCauses][m
+[32m+[m
+[32m+[m[32m    for (let workerId = 0;[m
+[32m+[m[32m      workerId < this.concurrency && remaining.length > 0;[m
+[32m+[m[32m      workerId++) {[m
+[32m+[m[32m      let free = this.umbralPorWorker - (counts[workerId] || 0)[m
+       if (free <= 0) continue[m
+ [m
+[31m-      const chunk = remaining.splice(0, free)[m
+[31m-      const docs = await ScraperJobs.insertMany([m
+[31m-        chunk.map(c => ({[m
+[31m-          ...c,[m
+[32m+[m[32m      while (free > 0 && remaining.length > 0) {[m
+[32m+[m[32m        const cause = remaining.shift()[m
+[32m+[m
+[32m+[m[32m        const document = {[m
+[32m+[m[32m          ...cause,[m
+           ownerWorkerId: workerId,[m
+           status: 'QUEUED',[m
+           priority: 0[m
+[31m-        }))[m
+[31m-      )[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m        let result[m
+[32m+[m
+[32m+[m[32m        try {[m
+[32m+[m[32m          result = await this.ScraperJobs.updateOne([m
+[32m+[m[32m            { processId: cause.processId },[m
+[32m+[m[32m            { $setOnInsert: document },[m
+[32m+[m[32m            { upsert: true, setDefaultsOnInsert: true }[m
+[32m+[m[32m          )[m
+[32m+[m[32m        } catch (error) {[m
+[32m+[m[32m          if (error.code !== 11000) throw error[m
+[32m+[m
+[32m+[m[32m          // Otra admisión concurrente insertó el mismo processId.[m
+[32m+[m[32m          const existing = await this.ScraperJobs.findOne({[m
+[32m+[m[32m            processId: cause.processId[m
+[32m+[m[32m          })[m
+[32m+[m
+[32m+[m[32m          if (!existing) throw error[m
+[32m+[m[32m          continue[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m        const inserted = result.upsertedCount === 1 ||[m
+[32m+[m[32m          Boolean(result.upsertedId)[m
+[32m+[m
+[32m+[m[32m        if (!inserted) continue[m
+[32m+[m
+[32m+[m[32m        const job = await this.ScraperJobs.findOne({[m
+[32m+[m[32m          processId: cause.processId[m
+[32m+[m[32m        })[m
+[32m+[m
+[32m+[m[32m        if (!job) {[m
+[32m+[m[32m          throw new Error(`No se pudo recuperar el job ${cause.processId} tras insertarlo`)[m
+[32m+[m[32m        }[m
+[32m+[m
+[32m+[m[32m        created.push(job)[m
+[32m+[m[32m        free--[m
+[32m+[m[32m        counts[workerId] = (counts[workerId] || 0) + 1[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    // No enviar al overflow procesos que ya existen en this.ScraperJobs.[m
+[32m+[m[32m    const overflowCandidates = [][m
+ [m
+[31m-      created.push(...docs)[m
+[31m-      counts[workerId] = (counts[workerId] || 0) + chunk.length[m
+[31m-      logger.info(`📥 JobDispatcher: ${chunk.length} causas asignadas a W${workerId + 1} (cupo: ${counts[workerId]}/${this.umbralPorWorker})`)[m
+[32m+[m[32m    for (const cause of remaining) {[m
+[32m+[m[32m      const existing = await this.ScraperJobs.findOne({[m
+[32m+[m[32m        processId: cause.processId[m
+[32m+[m[32m      })[m
+[32m+[m
+[32m+[m[32m      if (!existing) overflowCandidates.push(cause)[m
+     }[m
+ [m
+[31m-    if (remaining.length > 0) {[m
+[31m-      await this._sendToOverflow(remaining)[m
+[32m+[m[32m    if (overflowCandidates.length > 0) {[m
+[32m+[m[32m      await this._sendToOverflow(overflowCandidates)[m
+     }[m
+ [m
+[31m-    await Promise.all(created.map(job => this._mirrorToProcessStatus(job)))[m
+[32m+[m[32m    await Promise.all(created.map(job =>[m
+[32m+[m[32m      this._mirrorToProcessStatus(job)[m
+[32m+[m[32m    ))[m
+[32m+[m
+[32m+[m[32m    const affectedWorkerIds = [...new Set([m
+[32m+[m[32m      created.map(job => job.ownerWorkerId)[m
+[32m+[m[32m    )][m
+ [m
+[31m-    const affectedWorkerIds = [...new Set(created.map(j => j.ownerWorkerId))][m
+     if (affectedWorkerIds.length > 0) {[m
+       this.emit('jobsAssigned', { workerIds: affectedWorkerIds })[m
+     }[m
+[36m@@ -82,16 +153,68 @@[m [mclass JobDispatcher extends EventEmitter {[m
+   }[m
+ [m
+   async _sendToOverflow (causesData) {[m
+[31m-    await ScrapingOverflow.insertMany([m
+[31m-      causesData.map(c => ({[m
+[31m-        caseId: c.caseId,[m
+[31m-        processId: c.processId,[m
+[31m-        fullRol: c.fullRol,[m
+[31m-        searchParams: c.searchParams,[m
+[31m-        userId: c.userId[m
+[31m-      }))[m
+[32m+[m[32m    if (!causesData?.length) return[m
+[32m+[m
+[32m+[m[32m    const uniqueCauses = [[m
+[32m+[m[32m      ...new Map([m
+[32m+[m[32m        causesData[m
+[32m+[m[32m          .filter(c => c.processId)[m
+[32m+[m[32m          .map(c => [String(c.processId), c])[m
+[32m+[m[32m      ).values()[m
+[32m+[m[32m    ][m
+[32m+[m
+[32m+[m[32m    if (!uniqueCauses.length) return[m
+[32m+[m
+[32m+[m[32m    const operations = uniqueCauses.map(c => ({[m
+[32m+[m[32m      updateOne: {[m
+[32m+[m[32m        filter: { processId: c.processId },[m
+[32m+[m[32m        update: {[m
+[32m+[m[32m          $setOnInsert: {[m
+[32m+[m[32m            caseId: c.caseId,[m
+[32m+[m[32m            processId: c.processId,[m
+[32m+[m[32m            fullRol: c.fullRol,[m
+[32m+[m[32m            searchParams: c.searchParams,[m
+[32m+[m[32m            userId: c.userId[m
+[32m+[m[32m          }[m
+[32m+[m[32m        },[m
+[32m+[m[32m        upsert: true[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }))[m
+[32m+[m
+[32m+[m[32m    try {[m
+[32m+[m[32m      await this.ScrapingOverflow.bulkWrite(operations, {[m
+[32m+[m[32m        ordered: false[m
+[32m+[m[32m      })[m
+[32m+[m[32m    } catch (error) {[m
+[32m+[m[32m      // bulkWrite puede haber insertado parte o todos los registros.[m
+[32m+[m[32m      const persisted = await this.ScrapingOverflow.find({[m
+[32m+[m[32m        processId: {[m
+[32m+[m[32m          $in: uniqueCauses.map(c => c.processId)[m
+[32m+[m[32m        }[m
+[32m+[m[32m      }).select('processId').lean()[m
+[32m+[m
+[32m+[m[32m      const persistedIds = new Set([m
+[32m+[m[32m        persisted.map(item => String(item.processId))[m
+[32m+[m[32m      )[m
+[32m+[m
+[32m+[m[32m      const missing = uniqueCauses.filter([m
+[32m+[m[32m        c => !persistedIds.has(String(c.processId))[m
+[32m+[m[32m      )[m
+[32m+[m
+[32m+[m[32m      if (missing.length > 0) {[m
+[32m+[m[32m        error.message +=[m
+[32m+[m[32m          `; ${missing.length} registros de ScrapingOverflow no pudieron confirmarse`[m
+[32m+[m[32m        throw error[m
+[32m+[m[32m      }[m
+[32m+[m
+[32m+[m[32m      logger.warn([m
+[32m+[m[32m        `JobDispatcher: bulkWrite notificó un error, pero los ${uniqueCauses.length} registros quedaron persistidos`[m
+[32m+[m[32m      )[m
+[32m+[m[32m    }[m
+[32m+[m
+[32m+[m[32m    logger.warn([m
+[32m+[m[32m      `⚠️ JobDispatcher: ${uniqueCauses.length} causas exceden la capacidad total (${this.umbralPorWorker * this.concurrency}), enviadas a ScrapingOverflow`[m
+     )[m
+[31m-    logger.warn(`⚠️ JobDispatcher: ${causesData.length} causas exceden la capacidad total (${this.umbralPorWorker * this.concurrency}), enviadas a ScrapingOverflow`)[m
+   }[m
+ [m
+   // ================== ASIGNACIÓN A UN WORKER LIBRE ==================[m
+[36m@@ -108,7 +231,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+       heartbeatAt: new Date() // NUEVO[m
+     })[m
+ [m
+[31m-    let job = await ScraperJobs.findOneAndUpdate([m
+[32m+[m[32m    let job = await this.ScraperJobs.findOneAndUpdate([m
+       { ownerWorkerId: workerId, status: 'REQUEUED' },[m
+       claim(),[m
+       { sort: { priority: -1, createdAt: 1 }, new: true }[m
+[36m@@ -119,7 +242,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+       return job[m
+     }[m
+ [m
+[31m-    job = await ScraperJobs.findOneAndUpdate([m
+[32m+[m[32m    job = await this.ScraperJobs.findOneAndUpdate([m
+       { ownerWorkerId: workerId, status: 'QUEUED' },[m
+       claim(),[m
+       { sort: { priority: -1, createdAt: 1 }, new: true }[m
+[36m@@ -137,7 +260,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+    * (no lanza error) y se emite 'staleTransition' para el futuro observador.[m
+    */[m
+   async _transition (jobId, update, extra = {}) {[m
+[31m-    const job = await ScraperJobs.findOneAndUpdate([m
+[32m+[m[32m    const job = await this.ScraperJobs.findOneAndUpdate([m
+       { _id: jobId, status: { $nin: TERMINAL_STATES } },[m
+       update,[m
+       { new: true }[m
+[36m@@ -150,6 +273,24 @@[m [mclass JobDispatcher extends EventEmitter {[m
+     }[m
+ [m
+     await this._mirrorToProcessStatus(job, extra)[m
+[32m+[m[32m    if (TERMINAL_STATES.includes(job.status)) {[m
+[32m+[m[32m      try {[m
+[32m+[m[32m        const released = await this.ActiveCaseJobs.release([m
+[32m+[m[32m          job.caseId,[m
+[32m+[m[32m          job.processId[m
+[32m+[m[32m        )[m
+[32m+[m
+[32m+[m[32m        if (!released) {[m
+[32m+[m[32m          logger.warn([m
+[32m+[m[32m            `⚠️ JobDispatcher: no se encontró la reserva de la causa ${job.caseId} para liberar (proceso ${job.processId})`[m
+[32m+[m[32m          )[m
+[32m+[m[32m        }[m
+[32m+[m[32m      } catch (error) {[m
+[32m+[m[32m        logger.error([m
+[32m+[m[32m          `❌ JobDispatcher: error liberando reserva de ${job.caseId}: ${error.message}`[m
+[32m+[m[32m        )[m
+[32m+[m[32m      }[m
+[32m+[m[32m    }[m
+     return job[m
+   }[m
+ [m
+[36m@@ -205,7 +346,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+   // NUEVO: latido. Lo llama scrape-pool cada 30 s mientras el job está en curso.[m
+   async touch (jobId) {[m
+     try {[m
+[31m-      await ScraperJobs.updateOne({ _id: jobId, status: 'PROCESSING' }, { heartbeatAt: new Date() })[m
+[32m+[m[32m      await this.ScraperJobs.updateOne({ _id: jobId, status: 'PROCESSING' }, { heartbeatAt: new Date() })[m
+     } catch (error) {[m
+       logger.warn(`⚠️ JobDispatcher: no se pudo registrar el latido de ${jobId}: ${error.message}`)[m
+     }[m
+[36m@@ -220,7 +361,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+     const now = Date.now()[m
+     const cutoff = new Date(now - staleAfterMs)[m
+ [m
+[31m-    const orphans = await ScraperJobs.find({[m
+[32m+[m[32m    const orphans = await this.ScraperJobs.find({[m
+       status: 'PROCESSING',[m
+       $or: [[m
+         { heartbeatAt: { $lt: cutoff } },[m
+[36m@@ -264,7 +405,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+ [m
+         const moveCount = Math.min(free, available)[m
+ [m
+[31m-        const jobsToMove = await ScraperJobs.find({[m
+[32m+[m[32m        const jobsToMove = await this.ScraperJobs.find({[m
+           ownerWorkerId: source,[m
+           status: 'QUEUED'[m
+         })[m
+[36m@@ -276,7 +417,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+ [m
+         const ids = jobsToMove.map(j => j._id)[m
+ [m
+[31m-        const result = await ScraperJobs.updateMany([m
+[32m+[m[32m        const result = await this.ScraperJobs.updateMany([m
+           {[m
+             _id: { $in: ids },[m
+             ownerWorkerId: source,[m
+[36m@@ -309,7 +450,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+   // ================== CIERRE DE WORKER (LIFO idle-close) ==================[m
+ [m
+   async handleWorkerClosed (workerId) {[m
+[31m-    const requeuedReassigned = await ScraperJobs.updateMany([m
+[32m+[m[32m    const requeuedReassigned = await this.ScraperJobs.updateMany([m
+       { ownerWorkerId: workerId, status: 'REQUEUED' },[m
+       { ownerWorkerId: 0, priority: 1 }[m
+     )[m
+[36m@@ -317,10 +458,10 @@[m [mclass JobDispatcher extends EventEmitter {[m
+       logger.warn(`🔁 JobDispatcher: W${workerId + 1} cerrado, ${requeuedReassigned.modifiedCount} causa(s) REQUEUED reasignadas a W1`)[m
+     }[m
+ [m
+[31m-    const stillQueued = await ScraperJobs.countDocuments({ ownerWorkerId: workerId, status: 'QUEUED' })[m
+[32m+[m[32m    const stillQueued = await this.ScraperJobs.countDocuments({ ownerWorkerId: workerId, status: 'QUEUED' })[m
+     if (stillQueued > 0) {[m
+       logger.warn(`⚠️ JobDispatcher: W${workerId + 1} cerrado con ${stillQueued} causa(s) QUEUED remanentes, redistribuyendo...`)[m
+[31m-      await ScraperJobs.updateMany({ ownerWorkerId: workerId, status: 'QUEUED' }, { ownerWorkerId: 0 })[m
+[32m+[m[32m      await this.ScraperJobs.updateMany({ ownerWorkerId: workerId, status: 'QUEUED' }, { ownerWorkerId: 0 })[m
+       await this.redistributeCascade()[m
+     }[m
+   }[m
+[36m@@ -328,7 +469,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+   // ================== HELPERS ==================[m
+ [m
+   async _getQueueCounts () {[m
+[31m-    const rows = await ScraperJobs.aggregate([[m
+[32m+[m[32m    const rows = await this.ScraperJobs.aggregate([[m
+       { $match: { status: { $in: ['QUEUED', 'PROCESSING', 'REQUEUED'] } } },[m
+       { $group: { _id: '$ownerWorkerId', count: { $sum: 1 } } }[m
+     ])[m
+[36m@@ -343,7 +484,7 @@[m [mclass JobDispatcher extends EventEmitter {[m
+    */[m
+   async _mirrorToProcessStatus (job, extra = {}) {[m
+     try {[m
+[31m-      await ProcessStatus.findByIdAndUpdate(job.processId, {[m
+[32m+[m[32m      await this.ProcessStatus.findByIdAndUpdate(job.processId, {[m
+         status: job.status,[m
+         ...(TERMINAL_STATES.includes(job.status) && job.completedAt ? { completedAt: job.completedAt } : {}),[m
+         ...(extra.summary ? { summary: extra.summary } : {}),[m

@@ -24,7 +24,7 @@ let models = null
 const activeRunners = new Set()
 
 /**
-@param {{ Cases, Users, ProcessStatus, ScrapingOverflow }} injectedModels
+@param {{ Cases, Users, ProcessStatus, ScrapingOverflow, ActiveCaseJobs }} injectedModels
 mismo patrón de inyección que ya usa server.js con
 startScrapingWorker({ Cases, Users, ProcessStatus, ScrapingOverflow })
 */
@@ -44,7 +44,7 @@ async function initialize (injectedModels) {
     guestStrategy
   })
 
-  jobDispatcher = new JobDispatcher({ concurrency })
+  jobDispatcher = new JobDispatcher({ concurrency, ActiveCaseJobs: models.ActiveCaseJobs })
 
   // --- cableado desacoplado, mismo patrón que SessionGuard ---
   sessionManager.on('workerClosed', ({ workerId }) => {

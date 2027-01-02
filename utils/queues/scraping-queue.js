@@ -9,7 +9,8 @@ const { Queue, Worker } = require('bullmq')
 const IORedis = require('ioredis')
 const logger = require('../logger')
 const scrapePool = require('../scrape-pool')
-
+const crypto = require('crypto')
+const ScraperJobs = require('../../models/ScraperJobs')
 const QUEUE_NAME = 'scraping-queue'
 const MAX_QUEUE_SIZE = 100 // límite de ADMISIÓN, sin cambios
 
@@ -47,25 +48,163 @@ async function enqueueCaseUpdate(jobData) {
  */
 async function drainOverflow(models) {
   const { ScrapingOverflow } = models
+
   const pending = await getPendingCount()
   const slots = MAX_QUEUE_SIZE - pending
+
   if (slots <= 0) return
 
-  const overflowItems = await ScrapingOverflow.find().sort({ createdAt: 1 }).limit(slots)
-  if (overflowItems.length === 0) return
+  // Identificador exclusivo de esta ejecución del drainer.
+  const claimId = crypto.randomUUID()
 
-  await scrapePool.enqueueBatch(
-    overflowItems.map(item => ({
-      caseId: item.caseId,
-      processId: item.processId,
-      fullRol: item.fullRol,
-      searchParams: item.searchParams,
-      userId: item.userId
-    }))
-  )
+  // Una reclamación abandonada puede recuperarse después de 5 minutos.
+  const leaseCutoff = new Date(Date.now() - 5 * 60 * 1000)
 
-  await ScrapingOverflow.deleteMany({ _id: { $in: overflowItems.map(i => i._id) } })
-  logger.info(`📤 Drenados ${overflowItems.length} causas desde overflow hacia scrape-pool`)
+  const claimedItems = []
+
+  try {
+    // Reclamar individualmente de forma atómica y respetando FIFO.
+    for (let i = 0; i < slots; i++) {
+      const item = await ScrapingOverflow.findOneAndUpdate(
+        {
+          $or: [
+            { claimId: null },
+            { claimId: { $exists: false } },
+            { claimedAt: { $lt: leaseCutoff } }
+          ]
+        },
+        {
+          $set: {
+            claimId,
+            claimedAt: new Date()
+          }
+        },
+        {
+          sort: { createdAt: 1 },
+          new: true
+        }
+      )
+
+      if (!item) break
+
+      claimedItems.push(item)
+    }
+  } catch (error) {
+    if (claimedItems.length) {
+      await ScrapingOverflow.updateMany(
+        {
+          _id: { $in: claimedItems.map(item => item._id) },
+          claimId
+        },
+        {
+          $set: {
+            claimId: null,
+            claimedAt: null
+          }
+        }
+      ).catch(releaseError => {
+        logger.error(
+          `Error liberando reclamaciones: ${releaseError.message}`
+        )
+      })
+    }
+
+    throw error
+  }
+
+  if (!claimedItems.length) return
+
+  const processIds = claimedItems.map(item => item.processId)
+
+  try {
+    // Un error aquí puede ser ambiguo: algunos trabajos podrían
+    // haberse insertado correctamente antes de producirse.
+    try {
+      await scrapePool.enqueueBatch(
+        claimedItems.map(item => ({
+          caseId: item.caseId,
+          processId: item.processId,
+          fullRol: item.fullRol,
+          searchParams: item.searchParams,
+          userId: item.userId
+        }))
+      )
+    } catch (error) {
+      logger.error(
+        `Error enviando trabajos desde ScrapingOverflow: ${error.message}`
+      )
+    }
+
+    // La confirmación real es su existencia persistida en ScraperJobs.
+    const persistedJobs = await ScraperJobs.find(
+      { processId: { $in: processIds } },
+      { processId: 1 }
+    ).lean()
+
+    const persistedIds = new Set(
+      persistedJobs.map(job => String(job.processId))
+    )
+
+    const confirmedItems = claimedItems.filter(
+      item => persistedIds.has(String(item.processId))
+    )
+
+    const unconfirmedItems = claimedItems.filter(
+      item => !persistedIds.has(String(item.processId))
+    )
+
+    // Eliminar exclusivamente los trabajos cuya persistencia se confirmó.
+    if (confirmedItems.length) {
+      await ScrapingOverflow.deleteMany({
+        _id: { $in: confirmedItems.map(item => item._id) },
+        claimId
+      })
+    }
+
+    // Liberar los no confirmados para que puedan reintentarse.
+    if (unconfirmedItems.length) {
+      await ScrapingOverflow.updateMany(
+        {
+          _id: { $in: unconfirmedItems.map(item => item._id) },
+          claimId
+        },
+        {
+          $set: {
+            claimId: null,
+            claimedAt: null
+          }
+        }
+      )
+    }
+
+    if (confirmedItems.length) {
+      logger.info(
+        `ScrapingOverflow: ${confirmedItems.length} trabajos confirmados y retirados; ${unconfirmedItems.length} pendientes de reintento`
+      )
+    }
+  } catch (error) {
+    // Ante cualquier error de verificación o limpieza, liberar
+    // las reclamaciones. Si algún trabajo ya fue insertado,
+    // el siguiente intento lo detectará por processId.
+    await ScrapingOverflow.updateMany(
+      {
+        _id: { $in: claimedItems.map(item => item._id) },
+        claimId
+      },
+      {
+        $set: {
+          claimId: null,
+          claimedAt: null
+        }
+      }
+    ).catch(releaseError => {
+      logger.error(
+        `Error liberando reclamaciones de ScrapingOverflow: ${releaseError.message}`
+      )
+    })
+
+    throw error
+  }
 }
 
 /**

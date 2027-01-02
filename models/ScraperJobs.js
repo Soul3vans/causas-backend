@@ -90,7 +90,7 @@ ScraperJobSchema.index({ ownerWorkerId: 1, status: 1, priority: -1, createdAt: 1
 ScraperJobSchema.index({ status: 1, priority: -1, createdAt: 1 })
 
 // Búsqueda directa por processId (para actualizar cuando termina un job)
-ScraperJobSchema.index({ processId: 1 })
+ScraperJobSchema.index({ processId: 1 }, { unique: true })
 
 // DIAGNÓSTICO TEMPORAL: quién cambia el estado de un job
 if (process.env.TRACE_JOB_TRANSITIONS === '1') {

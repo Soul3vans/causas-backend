@@ -37,6 +37,7 @@ const sendActivityReminder = require('./workers/mail-sender/activity-reminder')
 const dailyScraps = require('./workers/mail-sender/daily-scraps')
 const casesUpdater = require('./workers/mail-sender/cases-updater')
 const ProcessStatus = require('./models/ProcessStatus')
+const ActiveCaseJobs = require('./models/ActiveCaseJobs')
 
 // Conectar a MongoDB con manejo de errores
 ;(async function connectDB() {
@@ -55,7 +56,7 @@ const ProcessStatus = require('./models/ProcessStatus')
 ;(async function initScrapePool() {
   try {
     const scrapePool = require('./utils/scrape-pool')
-    await scrapePool.initialize({ Cases, Users, ProcessStatus, ScrapingOverflow })
+    await scrapePool.initialize({ Cases, Users, ProcessStatus, ScrapingOverflow, ActiveCaseJobs })
     startScrapingWorker({ ScrapingOverflow }) // ya no necesita Cases/Users, scrape-pool los tiene
   } catch (err) {
     console.error('❌ Error inicializando scrapePool:', err)
@@ -193,6 +194,7 @@ const server = new ApolloServer({
       Priority,
       ProcessStatus,
       ScrapingOverflow,
+      ActiveCaseJobs,
       currentUser: await getUser(token)
     }
   },

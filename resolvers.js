@@ -1420,20 +1420,23 @@ const resolvers = {
       }
     },
     
-    updateCase: async (_, { input }, { Cases, CasesUpdated, CasesReviews, CasesLogs, ProcessStatus, Users }) => {
+
+    updateCase: async (_, { input }, {
+      Cases, CasesUpdated, CasesReviews, CasesLogs,
+      ProcessStatus, ActiveCaseJobs, Users
+    }) => {
       console.log('🔴🔴🔴 MUTATION UPDATE CASE RECIBIDA 🔴🔴🔴')
       console.log('Input recibido:', JSON.stringify(input, null, 2))
-      
+
       try {
         const safeRol = sanitizeStringValue(input?.rol, 'rol', { maxLength: 100 })
         const safeCourt = sanitizeStringValue(input?.court, 'court', { maxLength: 200 })
 
-        // 1. Verificar que la causa existe
         const existingCase = await Cases.findOne({
           rol: safeRol,
           court: safeCourt
         })
-        
+
         if (!existingCase) {
           return {
             messageBody: 'No se encontró la causa para actualizar',
@@ -1443,43 +1446,11 @@ const resolvers = {
           }
         }
 
-        // 2. Verificar si ya hay un proceso en curso para esta causa
-        const existingProcess = await ProcessStatus.findOne({
-          caseId: existingCase._id,
-          status: { $in: ['QUEUED', 'PROCESSING'] }
-        })
-
-        if (existingProcess) {
-          const STALE_PROCESS_THRESHOLD_MS = 6 * 60 * 1000 // 6 minutos
-          const ageMs = Date.now() - existingProcess.startedAt.getTime()
-
-          if (ageMs < STALE_PROCESS_THRESHOLD_MS) {
-            // Proceso realmente en curso, ahí sí bloqueamos
-            return {
-              messageBody: '⚠️ Ya hay una actualización en curso para esta causa. Por favor espera.',
-              messageType: 'is-warning',
-              messageImage: null,
-              processId: existingProcess._id.toString(),
-              success: false
-            }
-          } else {
-            // Proceso abandonado (crash/timeout) — lo liberamos y dejamos pasar uno nuevo
-            console.warn(`⚠️ Proceso huérfano detectado (${Math.round(ageMs / 1000)}s), liberando...`)
-            await ProcessStatus.findByIdAndUpdate(existingProcess._id, {
-              status: 'ERROR',
-              errorMessage: 'Proceso abandonado (timeout o caída del servidor)',
-              completedAt: new Date()
-            })
-          }
-        }
-        
-        // 3. Obtener el tribunalId, competencia, corteId de la causa
         const tribunalId = existingCase.searchParams?.tribunalId
         const competencia = existingCase.searchParams?.competencia
         const corteId = existingCase.searchParams?.corteId
-        
+
         if (!tribunalId || !competencia || !corteId) {
-          logger.warn('⚠️ La causa no tiene searchParams completos, no se puede actualizar')
           return {
             messageBody: 'No se pueden actualizar los datos porque faltan parámetros de búsqueda',
             messageType: 'is-warning',
@@ -1487,66 +1458,108 @@ const resolvers = {
             success: false
           }
         }
-        
-        // 4. Obtener el userId del input (si no viene, usar el creador de la causa)
+
         const rawUserId = input.userId || existingCase.createdBy
-        const userId = sanitizeObjectId(rawUserId?.toString?.() || rawUserId, 'userId')
-        
-        // 5. Crear registro de proceso
+        const userId = sanitizeObjectId(
+          rawUserId?.toString?.() || rawUserId,
+          'userId'
+        )
+
         const processId = new mongoose.Types.ObjectId()
-        await ProcessStatus.create({
-          _id: processId,
-          caseId: existingCase._id,
-          userId,
-          status: 'QUEUED',
-          startedAt: new Date()
-        })
-        
-        // ✅ 6. Registrar en CasesLogs (auditoría de inicio de scraping)
+        const acquired = await ActiveCaseJobs.acquire(existingCase._id, processId)
+
+        if (!acquired) {
+          return {
+            messageBody: '⚠️ Ya hay una actualización en curso para esta causa. Por favor espera.',
+            messageType: 'is-warning',
+            messageImage: null,
+            success: false
+          }
+        }
+
+        let processCreated = false
+
         try {
-          const user = await Users.findById(userId);
-          await CasesLogs.create({
+          await ProcessStatus.create({
+            _id: processId,
             caseId: existingCase._id,
-            accesedBy: userId,
-            action: 'SCRAPE',
-            details: `Usuario ${user?.name || 'Sistema'} inició scraping de la causa ${existingCase.rol}`
-          });
-        } catch (logError) {
-          console.warn('⚠️ Error registrando en CasesLogs:', logError.message);
+            userId,
+            status: 'QUEUED',
+            startedAt: new Date()
+          })
+
+          processCreated = true
+
+          try {
+            const user = await Users.findById(userId)
+            await CasesLogs.create({
+              caseId: existingCase._id,
+              accesedBy: userId,
+              action: 'SCRAPE',
+              details: `Usuario ${user?.name || 'Sistema'} inició scraping de la causa ${existingCase.rol}`
+            })
+          } catch (logError) {
+            console.warn('⚠️ Error registrando en CasesLogs:', logError.message)
+          }
+
+          await enqueueCaseUpdate({
+            caseId: existingCase._id.toString(),
+            fullRol: existingCase.searchParams?.fullRol || existingCase.rol,
+            searchParams: existingCase.searchParams,
+            processId: processId.toString(),
+            userId: userId.toString()
+          })
+
+          return {
+            messageBody: '🔄 Procesando actualización... Te notificaremos cuando termine',
+            messageType: 'is-info',
+            messageImage: null,
+            processId: processId.toString(),
+            success: true
+          }
+       } catch (admissionError) {
+          if (processCreated) {
+            try {
+              await ProcessStatus.findByIdAndUpdate(processId, {
+                status: 'ERROR',
+                errorMessage: `Error admitiendo trabajo: ${admissionError.message}`,
+                completedAt: new Date()
+              })
+            } catch (statusError) {
+              logger.error('Error marcando ProcessStatus como ERROR:', statusError)
+            }
+          }
+
+          try {
+            await ActiveCaseJobs.release(existingCase._id, processId)
+          } catch (releaseError) {
+             logger.error('Error liberando reserva de causa:', releaseError)
+          }
+
+          throw admissionError
         }
-        
-        // 7. ENCOLAR en el pool (mismo sistema que updateCasesBulk)
-        await enqueueCaseUpdate({
-          caseId: existingCase._id.toString(),
-          fullRol: existingCase.searchParams?.fullRol || existingCase.rol,
-          searchParams: existingCase.searchParams,
-          processId: processId.toString(),
-          userId: userId.toString(),
-        })
-        
-        // 8. RESPONDER INMEDIATAMENTE
-        return {
-          messageBody: '🔄 Procesando actualización... Te notificaremos cuando termine',
-          messageType: 'is-info',
-          messageImage: null,
-          processId: processId.toString(),
-          success: true
-        }
-        
       } catch (error) {
-        logger.error('❌ Error en updateCase:', { error: error.message, stack: error.stack })
+        logger.error('❌ Error en updateCase:', {
+          error: error.message,
+          stack: error.stack
+        })
         console.error('❌ Error en updateCase:', error)
+
         return {
           messageBody: 'Error al iniciar el proceso de actualización',
           messageType: 'is-danger',
           messageImage: null,
           success: false
         }
-      }
+       }
     },
+
     
-    updateCasesBulk: async (_, { caseIds }, { Cases, ProcessStatus, ScrapingOverflow, Users, currentUser }) => {
+    updateCasesBulk: async (_, { caseIds }, {
+      Cases, ProcessStatus, ScrapingOverflow, ActiveCaseJobs, Users, currentUser
+    }) => {
       console.log(`🔵 [${new Date().toISOString()}] updateCasesBulk llamado con caseIds:`, caseIds)
+
       if (!currentUser) {
         return {
           messageBody: 'Debes iniciar sesión para actualizar causas',
@@ -1559,6 +1572,7 @@ const resolvers = {
 
       const user = await gu(Users, currentUser)
       const userId = user._id
+
       try {
         if (!caseIds || caseIds.length === 0) {
           return {
@@ -1569,96 +1583,176 @@ const resolvers = {
             rejected: []
           }
         }
-        
-        // ✅ Deduplicar — sin esto, un mismo ID repetido en el array
-		// genera 2 ProcessStatus y 2 entradas de overflow para la misma causa
-		caseIds = [...new Set(caseIds.map(id => id.toString()))]
+
+        if (!ActiveCaseJobs) {
+          throw new Error('ActiveCaseJobs no está disponible en el contexto GraphQL')
+        }
+
+        const mongoose = require('mongoose')
+
+        caseIds = [...new Set(caseIds.map(id => id.toString()))]
 
         const pendingCount = await getPendingCount()
-        const availableSlots = MAX_QUEUE_SIZE - pendingCount
-
-        const idsToProcess = caseIds.slice(0, Math.max(availableSlots, 0))
-        const idsRejectedByLimit = caseIds.slice(Math.max(availableSlots, 0))
+        const availableSlots = Math.max(MAX_QUEUE_SIZE - pendingCount, 0)
 
         const queued = []
         const rejected = []
 
-        // ✅ Las que no entran por límite YA NO se pierden: van al overflow
-		// y se procesan solas cuando se libere espacio en la cola.
-		if (idsRejectedByLimit.length > 0) {
-		  const casesOverflow = await Cases.find({ _id: { $in: idsRejectedByLimit } })
+        for (let i = 0; i < caseIds.length; i++) {
+          const caseId = caseIds[i]
+          const useOverflow = i >= availableSlots
 
-		  for (const existingCase of casesOverflow) {
-			const processStatus = await ProcessStatus.create({
-			  caseId: existingCase._id,
-			  userId: userId,
-			  status: 'QUEUED'
-			})
+          let existingCase
+          let processId
+          let reservationAcquired = false
+          let admissionAttempted = false
+          let overflowAttempted = false
 
-			console.log(`📥 [${new Date().toISOString()}] Creando entrada en overflow para ${existingCase.rol} (caseId: ${existingCase._id})`)
-			await ScrapingOverflow.create({
-			  caseId: existingCase._id,
-			  processId: processStatus._id,
-			  fullRol: existingCase.searchParams?.fullRol || existingCase.rol,
-			  searchParams: existingCase.searchParams,
-			  userId: userId
-			})
+          try {
+            const safeCaseId = sanitizeObjectId(caseId, 'caseId')
+            existingCase = await Cases.findById(safeCaseId)
 
-			queued.push(processStatus._id.toString()) // ✅ cuenta como encolada, no rechazada
-		  }
-		}
+            if (!existingCase) {
+              rejected.push({
+                caseId,
+                rol: 'Desconocida',
+                reason: 'no_encontrada'
+              })
+              continue
+            }
 
-        for (const caseId of idsToProcess) {
-          const safeCaseId = sanitizeObjectId(caseId, 'caseId')
-          const existingCase = await Cases.findById(safeCaseId)
+            processId = new mongoose.Types.ObjectId()
 
-          if (!existingCase) {
-            rejected.push({
-              caseId: safeCaseId.toString(),
-              rol: 'Desconocida',
-              reason: 'no_encontrada'
+            reservationAcquired = await ActiveCaseJobs.acquire(
+              existingCase._id,
+              processId
+            )
+
+            if (!reservationAcquired) {
+              rejected.push({
+                caseId,
+                rol: existingCase.rol,
+                reason: 'ya_en_proceso'
+              })
+              continue
+            }
+
+            // Compatibilidad con trabajos anteriores a ActiveCaseJobs.
+            const alreadyProcessing = await ProcessStatus.findOne({
+              caseId: existingCase._id,
+              status: { $in: ['QUEUED', 'PROCESSING'] }
             })
-            continue
-          }
 
-          const alreadyProcessing = await ProcessStatus.findOne({
-            caseId: existingCase._id,
-            status: { $in: ['QUEUED', 'PROCESSING'] }
-          })
-          if (alreadyProcessing) {
+            const alreadyInOverflow = await ScrapingOverflow.findOne({
+              caseId: existingCase._id
+            })
+
+            if (alreadyProcessing || alreadyInOverflow) {
+              await ActiveCaseJobs.release(existingCase._id, processId)
+              reservationAcquired = false
+
+              rejected.push({
+                caseId,
+                rol: existingCase.rol,
+                reason: 'ya_en_proceso'
+              })
+              continue
+            }
+
+            await ProcessStatus.create({
+              _id: processId,
+              caseId: existingCase._id,
+              userId,
+              status: 'QUEUED'
+            })
+
+            const jobData = {
+              caseId: existingCase._id.toString(),
+              fullRol: existingCase.searchParams?.fullRol || existingCase.rol,
+              searchParams: existingCase.searchParams,
+              processId: processId.toString(),
+              userId: userId.toString()
+            }
+
+            if (useOverflow) {
+              overflowAttempted = true
+
+              await ScrapingOverflow.updateOne(
+                { processId },
+                {
+                  $setOnInsert: {
+                    caseId: existingCase._id,
+                    processId,
+                    fullRol: jobData.fullRol,
+                    searchParams: existingCase.searchParams,
+                    userId
+                  }
+                },
+                {
+                  upsert: true,
+                  setDefaultsOnInsert: true
+                }
+              )
+            } else {
+              admissionAttempted = true
+              await enqueueCaseUpdate(jobData)
+            }
+
+            queued.push(processId.toString())
+          } catch (error) {
+            logger.error(`Error admitiendo causa ${caseId}:`, error)
+
+            // Si el overflow pudo haberse escrito aunque la operación
+            // devolviera error, comprobamos antes de liberar la reserva.
+            if (overflowAttempted && processId) {
+              try {
+                const overflowRecord = await ScrapingOverflow.findOne({ processId })
+
+                if (overflowRecord) {
+                  queued.push(processId.toString())
+                  continue
+                }
+              } catch (verificationError) {
+                logger.error('No se pudo verificar el overflow:', verificationError)
+                continue
+              }
+            }
+
+            // Un error de BullMQ puede ser ambiguo: el trabajo podría
+            // haber sido aceptado. En ese caso conservamos la reserva.
+            if (admissionAttempted) {
+              rejected.push({
+                caseId,
+                rol: existingCase?.rol || 'Desconocida',
+                reason: 'error_admision'
+              })
+              continue
+            }
+
+            // Antes de liberar, comprobamos si ProcessStatus llegó a crearse.
+            if (reservationAcquired && processId) {
+              try {
+                const statusRecord = await ProcessStatus.findById(processId)
+
+                if (statusRecord) {
+                  await ProcessStatus.updateOne(
+                    { _id: processId },
+                    { $set: { status: 'ERROR' } }
+                  )
+                }
+
+                await ActiveCaseJobs.release(existingCase._id, processId)
+              } catch (cleanupError) {
+                logger.error('Error compensando reserva:', cleanupError)
+              }
+            }
+
             rejected.push({
               caseId,
-              rol: existingCase.rol,
-              reason: 'ya_en_proceso'
+              rol: existingCase?.rol || 'Desconocida',
+              reason: 'error_interno'
             })
-            continue
           }
-
-          const alreadyInOverflow = await ScrapingOverflow.findOne({ caseId: existingCase._id })
-          if (alreadyInOverflow) {
-            rejected.push({
-              caseId,
-              rol: existingCase.rol,
-              reason: 'ya_en_proceso'
-            })
-            continue
-          }
-
-          const processStatus = await ProcessStatus.create({
-            caseId: existingCase._id,
-            userId: userId,
-            status: 'QUEUED'
-          })
-
-          await enqueueCaseUpdate({
-            caseId: existingCase._id.toString(),
-            fullRol: existingCase.searchParams?.fullRol || existingCase.rol,
-            searchParams: existingCase.searchParams,
-            processId: processStatus._id.toString(),
-            userId: userId.toString(),
-          })
-
-          queued.push(processStatus._id.toString())
         }
 
         return {
@@ -1670,6 +1764,7 @@ const resolvers = {
         }
       } catch (error) {
         logger.error('❌ Error en updateCasesBulk:', error)
+
         return {
           messageBody: 'Error al encolar las causas para actualización',
           messageType: 'is-danger',
@@ -1683,7 +1778,6 @@ const resolvers = {
         }
       }
     },
-    
     addInvUsers: async (_, { input }, { InvolvedUsersCase, Users, Cases, Messages }) => {
       try {
         const safeCaseId = sanitizeObjectId(input.caseId, 'caseId')
